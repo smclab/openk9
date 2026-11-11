@@ -282,10 +282,15 @@
       "size": 4,
       "required": false,
       "info": "",
-      "values": [],
+      "values": [
+        {
+          "value": 5000,
+          "isDefault": true
+        }
+      ],
       "validator": {
         "min": 0,
-        "max": 100,
+        "max": 600000,
         "regex": "/[[:alnum:]]+/"
       }
     },
@@ -338,7 +343,7 @@
       "required": false,
       "values": [
         {
-          "value": false,
+          "value": true,
           "isDefault": true
         }
       ],
