@@ -1822,6 +1822,18 @@ async def embed_domains(
 
 
 @app.get(
+    "/api/rag/info",
+    response_model=models.RagInfo,
+    summary="Tell which RAG module is installed",
+    description="Returns the name of the RAG module that answers on /api/rag. "
+    "Public: it exposes no tenant data.",
+    tags=["Health Checks"],
+)
+async def get_rag_info():
+    return models.RagInfo(module="orchestrated")
+
+
+@app.get(
     "/health",
     summary="Check the health status of the Rag module",
     description="Returns the current health status of the Rag module.",

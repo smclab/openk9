@@ -15,7 +15,7 @@
 # along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #
 from datetime import datetime
-from typing import Optional
+from typing import Literal, Optional
 
 from pydantic import BaseModel, Field
 
@@ -297,4 +297,14 @@ class CommonHeaders(CommonHeadersMinimal):
         None,
         description="Access control list for tenant resources.",
         example='["group:admins", "project:openk9"]',
+    )
+
+
+class RagInfo(BaseModel):
+    """Which RAG module answers on this installation."""
+
+    module: Literal["agentic", "orchestrated"] = Field(
+        ...,
+        description="The RAG module installed: agentic or orchestrated.",
+        examples=["agentic"],
     )

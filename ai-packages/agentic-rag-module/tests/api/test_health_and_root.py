@@ -16,7 +16,8 @@
 #
 
 
-"""The health check answers UP and the root redirects to the API docs."""
+"""The health check answers UP, the info endpoint names the module and the
+root redirects to the API docs."""
 
 from fastapi.testclient import TestClient
 
@@ -35,3 +36,16 @@ def test_root_redirects_to_the_docs():
 
     assert response.status_code == 307
     assert response.headers["location"] == "/docs"
+
+
+def test_info_names_the_module_without_a_token():
+    response = TestClient(server.app).get("/api/rag/info")
+
+    assert response.status_code == 200
+    assert response.json() == {"module": "agentic"}
+
+
+def test_info_documents_both_module_names():
+    schema = server.app.openapi()["components"]["schemas"]["RagInfo"]
+
+    assert schema["properties"]["module"]["enum"] == ["agentic", "orchestrated"]
