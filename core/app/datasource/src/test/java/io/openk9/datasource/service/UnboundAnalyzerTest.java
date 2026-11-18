@@ -47,10 +47,12 @@ public class UnboundAnalyzerTest {
 	private static final String ANALYZER_ONE_NAME = ENTITY_NAME_PREFIX + "Analyzer 1";
 	private static final String ANALYZER_TWO_NAME = ENTITY_NAME_PREFIX + "Analyzer 2";
 	private static final String ANALYZER_UNBOUND_NAME = ENTITY_NAME_PREFIX + "Unbound analyzer";
+	private static final String ANALYZER_STANDARD_NAME = ENTITY_NAME_PREFIX + "Standard analyzer";
 	private static final String CHAR_FILTER_ONE_NAME = ENTITY_NAME_PREFIX + "Char filter 1";
 	private static final String CHAR_FILTER_TWO_NAME = ENTITY_NAME_PREFIX + "Char filter 2";
 	private static final String CHAR_FILTER_THREE_NAME = ENTITY_NAME_PREFIX + "Char filter 3";
 	private static final String CUSTOM = "custom";
+	private static final String STANDARD = "standard";
 	private static final String STRING_BLANK = "";
 	private static final String TOKEN_FILTER_ONE_NAME = ENTITY_NAME_PREFIX + "Token filter 1";
 	private static final String TOKEN_FILTER_TWO_NAME = ENTITY_NAME_PREFIX + "Token filter 2";
@@ -75,6 +77,7 @@ public class UnboundAnalyzerTest {
 		createAnalyzerOne();
 		createAnalyzerTwo();
 		createAnalyzerUnbound();
+		createAnalyzerStandard();
 
 		createTokenFilterOne();
 		createTokenFilterTwo();
@@ -117,7 +120,7 @@ public class UnboundAnalyzerTest {
 			.anyMatch(analyzer ->
 				ANALYZER_TWO_NAME.equalsIgnoreCase(analyzer.getName())));
 
-		assertEquals(allAnalyzerCount() - 1, unboundAnalyzers.size());
+		assertEquals(customAnalyzerCount() - 1, unboundAnalyzers.size());
 
 	}
 
@@ -138,7 +141,7 @@ public class UnboundAnalyzerTest {
 			.anyMatch(analyzer ->
 				ANALYZER_UNBOUND_NAME.equalsIgnoreCase(analyzer.getName())));
 
-		assertEquals(allAnalyzerCount(), unboundAnalyzer.size());
+		assertEquals(customAnalyzerCount(), unboundAnalyzer.size());
 	}
 
 	@Test
@@ -162,7 +165,7 @@ public class UnboundAnalyzerTest {
 			.anyMatch(analyzer ->
 				ANALYZER_TWO_NAME.equalsIgnoreCase(analyzer.getName())));
 
-		assertEquals(allAnalyzerCount() - 1, unboundAnalyzers.size());
+		assertEquals(customAnalyzerCount() - 1, unboundAnalyzers.size());
 
 	}
 
@@ -183,15 +186,34 @@ public class UnboundAnalyzerTest {
 			.anyMatch(analyzer ->
 				ANALYZER_UNBOUND_NAME.equalsIgnoreCase(analyzer.getName())));
 
-		assertEquals(allAnalyzerCount(), unboundAnalyzer.size());
+		assertEquals(customAnalyzerCount(), unboundAnalyzer.size());
 	}
 
 	@Test
 	@Order(6)
+	void should_not_retrieve_non_custom_analyzers() {
+		// only a custom analyzer can take a char filter or a token filter
+		assertTrue(getUnboundAnalyzerByTokenFilterTwo().stream()
+			.noneMatch(analyzer ->
+				ANALYZER_STANDARD_NAME.equalsIgnoreCase(analyzer.getName())));
+		assertTrue(getUnboundAnalyzerByMissingTokenFilter().stream()
+			.noneMatch(analyzer ->
+				ANALYZER_STANDARD_NAME.equalsIgnoreCase(analyzer.getName())));
+		assertTrue(getUnboundAnalyzerByCharFilterTwo().stream()
+			.noneMatch(analyzer ->
+				ANALYZER_STANDARD_NAME.equalsIgnoreCase(analyzer.getName())));
+		assertTrue(getUnboundAnalyzerByMissingCharFilter().stream()
+			.noneMatch(analyzer ->
+				ANALYZER_STANDARD_NAME.equalsIgnoreCase(analyzer.getName())));
+	}
+
+	@Test
+	@Order(7)
 	void should_remove_all_entities_used() {
 		removeAnalyzerOne();
 		removeAnalyzerTwo();
 		removeAnalyzerUnbound();
+		removeAnalyzerStandard();
 
 		removeTokenFilterOne();
 		removeTokenFilterTwo();
@@ -202,13 +224,10 @@ public class UnboundAnalyzerTest {
 		removeCharFilterThree();
 	}
 
-	private Long allAnalyzerCount() {
-		return sessionFactory.withTransaction(
-			(s, transaction) ->
-				analyzerService.count()
-		)
-		.await()
-		.indefinitely();
+	private long customAnalyzerCount() {
+		return getAnalyzerAll().stream()
+			.filter(analyzer -> CUSTOM.equals(analyzer.getType()))
+			.count();
 	}
 
 	private void bindAnalyzerOneToTokenFilterOne() {
@@ -321,6 +340,20 @@ public class UnboundAnalyzerTest {
 		AnalyzerDTO dto = AnalyzerDTO.builder()
 			.name(ANALYZER_UNBOUND_NAME)
 			.type(CUSTOM)
+			.build();
+
+		sessionFactory.withTransaction(
+				(s, transaction) ->
+					analyzerService.create(s, dto)
+			)
+			.await()
+			.indefinitely();
+	}
+
+	private void createAnalyzerStandard() {
+		AnalyzerDTO dto = AnalyzerDTO.builder()
+			.name(ANALYZER_STANDARD_NAME)
+			.type(STANDARD)
 			.build();
 
 		sessionFactory.withTransaction(
@@ -564,6 +597,23 @@ public class UnboundAnalyzerTest {
 
 	private void removeAnalyzerTwo() {
 		var analyzerId = getAnalyzerTwo().getId();
+
+		sessionFactory.withTransaction(
+				(s, transaction) ->
+					analyzerService.deleteById(analyzerId)
+			)
+			.await()
+			.indefinitely();
+	}
+
+	private void removeAnalyzerStandard() {
+		var analyzerId = sessionFactory.withTransaction(
+				(s, transaction) ->
+					analyzerService.findByName(s, ANALYZER_STANDARD_NAME)
+			)
+			.await()
+			.indefinitely()
+			.getId();
 
 		sessionFactory.withTransaction(
 				(s, transaction) ->
