@@ -32,6 +32,8 @@ import io.openk9.datasource.model.Tokenizer;
 import io.openk9.datasource.model.dto.base.AnalyzerDTO;
 import io.openk9.datasource.model.dto.request.AnalyzerWithListsDTO;
 import io.openk9.datasource.service.AnalyzerService;
+import io.openk9.datasource.service.exception.InvalidAnalyzerConfigurationException;
+import io.openk9.datasource.service.exception.K9Error;
 import io.openk9.datasource.service.util.K9EntityEvent;
 import io.openk9.datasource.service.util.Tuple2;
 
@@ -113,7 +115,7 @@ public class AnalyzerGraphqlResource {
 	@Mutation
 	public Uni<Tuple2<Analyzer, Tokenizer>> bindTokenizerToAnalyzer(
 		@Id long analyzerId, @Id long tokenizerId) {
-		return _analyzerService.bindTokenizer(analyzerId, tokenizerId);
+		return withMessage(_analyzerService.bindTokenizer(analyzerId, tokenizerId));
 	}
 
 	@Mutation
@@ -137,7 +139,7 @@ public class AnalyzerGraphqlResource {
 	@Mutation
 	public Uni<Tuple2<Analyzer, TokenFilter>> addTokenFilterToAnalyzer(
 		@Id long id, @Id long tokenFilterId) {
-		return _analyzerService.addTokenFilterToAnalyzer(id, tokenFilterId);
+		return withMessage(_analyzerService.addTokenFilterToAnalyzer(id, tokenFilterId));
 	}
 
 	@Mutation
@@ -163,7 +165,7 @@ public class AnalyzerGraphqlResource {
 	@Mutation
 	public Uni<Tuple2<Analyzer, CharFilter>> addCharFilterToAnalyzer(
 		@Id long id, @Id long charFilterId) {
-		return _analyzerService.addCharFilterToAnalyzer(id, charFilterId);
+		return withMessage(_analyzerService.addCharFilterToAnalyzer(id, charFilterId));
 	}
 
 	@Mutation
@@ -226,4 +228,13 @@ public class AnalyzerGraphqlResource {
 
 	@Inject
 	AnalyzerService _analyzerService;
+
+	private static <T> Uni<T> withMessage(Uni<T> uni) {
+		return uni
+			.onFailure(InvalidAnalyzerConfigurationException.class)
+			// the message alone: K9Error(Throwable) would show the caller the
+			// name of the Java class it came from
+			.transform(failure -> new K9Error(failure.getMessage(), failure));
+	}
+
 }

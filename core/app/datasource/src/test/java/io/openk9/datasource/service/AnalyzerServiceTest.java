@@ -44,6 +44,7 @@ public class AnalyzerServiceTest {
 	private static final String ANALYZER_SERVICE_TEST_CHAR_FILTER_1 = "AnalyzerServiceTest.charFilter1";
 	private static final String ANALYZER_SERVICE_TEST_CHAR_FILTER_2 = "AnalyzerServiceTest.charFilter2";
 	private static final String ATYPE = "atype";
+	private static final String CUSTOM = "custom";
 	private static final String JSON_CONFIG = "{}";
 	private static final String PUBLIC = "public";
 
@@ -122,7 +123,7 @@ public class AnalyzerServiceTest {
 				.tokenFilterIds(Set.of(tokenFilter1.getId(), tokenFilter2.getId()))
 				.tokenizerId(tokenizer1.getId())
 				.name(ANALYZER_SERVICE_CREATE_WITH_LIST)
-				.type(ATYPE)
+				.type(CUSTOM)
 				.build()
 		).await().indefinitely();
 
@@ -156,7 +157,7 @@ public class AnalyzerServiceTest {
 				.charFilterIds(Set.of())
 				.tokenFilterIds(Set.of(tokenFilter1.getId()))
 				.name(ANALYZER_SERVICE_CREATE_WITH_LIST)
-				.type(ATYPE)
+				.type(CUSTOM)
 				.build()
 		).await().indefinitely();
 
@@ -188,7 +189,7 @@ public class AnalyzerServiceTest {
 		analyzer = analyzerService.update(analyzer.getId(), AnalyzerWithListsDTO.builder()
 				.name(ANALYZER_SERVICE_CREATE_WITH_LIST)
 				.charFilterIds(Set.of(charFilter1.getId()))
-				.type(ATYPE)
+				.type(CUSTOM)
 				.build()
 		).await().indefinitely();
 
