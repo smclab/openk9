@@ -41,6 +41,7 @@ import io.openk9.datasource.model.TokenFilter_;
 import io.openk9.datasource.model.Tokenizer;
 import io.openk9.datasource.model.dto.base.AnalyzerDTO;
 import io.openk9.datasource.model.dto.request.AnalyzerWithListsDTO;
+import io.openk9.datasource.service.exception.InvalidAnalyzerConfigurationException;
 import io.openk9.datasource.service.util.Tuple2;
 
 import io.smallrye.mutiny.Uni;
@@ -51,6 +52,7 @@ import org.jboss.logging.Logger;
 @ApplicationScoped
 public class AnalyzerService extends BaseK9EntityService<Analyzer, AnalyzerDTO> {
 
+	private static final String CUSTOM = "custom";
 	private static final Logger log = Logger.getLogger(AnalyzerService.class);
 
 	@Inject
@@ -67,6 +69,9 @@ public class AnalyzerService extends BaseK9EntityService<Analyzer, AnalyzerDTO> 
 	public Uni<Tuple2<Analyzer, CharFilter>> addCharFilterToAnalyzer(long id, long charFilterId) {
 
 		return sessionFactory.withTransaction((s, tr) -> findById(s, id)
+			.onItem()
+			.ifNotNull()
+			.invoke(AnalyzerService::requireCustom)
 			.onItem()
 			.ifNotNull()
 			.transformToUni(analyzer -> _charFilterService.findById(s, charFilterId)
@@ -99,6 +104,9 @@ public class AnalyzerService extends BaseK9EntityService<Analyzer, AnalyzerDTO> 
 		return sessionFactory.withTransaction((s, tr) -> findById(s, id)
 			.onItem()
 			.ifNotNull()
+			.invoke(AnalyzerService::requireCustom)
+			.onItem()
+			.ifNotNull()
 			.transformToUni(analyzer -> _tokenFilterService.findById(s, tokenFilterId)
 				.onItem()
 				.ifNotNull()
@@ -127,6 +135,9 @@ public class AnalyzerService extends BaseK9EntityService<Analyzer, AnalyzerDTO> 
 		return sessionFactory.withTransaction((s, tr) -> findById(s, analyzerId)
 			.onItem()
 			.ifNotNull()
+			.invoke(AnalyzerService::requireCustom)
+			.onItem()
+			.ifNotNull()
 			.transformToUni(analyzer -> _tokenizerService.findById(s, tokenizerId)
 				.onItem()
 				.ifNotNull()
@@ -138,6 +149,11 @@ public class AnalyzerService extends BaseK9EntityService<Analyzer, AnalyzerDTO> 
 
 	public Uni<Analyzer> create(AnalyzerDTO analyzerDTO) {
 		if (analyzerDTO instanceof AnalyzerWithListsDTO analyzerWithListsDTO) {
+			if (!isCustom(analyzerWithListsDTO.getType()) && hasParts(analyzerWithListsDTO)) {
+				return Uni.createFrom().failure(new InvalidAnalyzerConfigurationException(
+					analyzerWithListsDTO.getName(), analyzerWithListsDTO.getType()));
+			}
+
 			var transientAnalyzer = mapper.create(analyzerWithListsDTO);
 
 			return sessionFactory.withTransaction((s, transaction) ->
@@ -206,6 +222,7 @@ public class AnalyzerService extends BaseK9EntityService<Analyzer, AnalyzerDTO> 
 				.where(cb.equal(charFilterJoinToExclude.get(CharFilter_.id), charFilterId));
 
 			criteriaQuery.where(
+				cb.equal(rootAnalyzer.get(Analyzer_.type), CUSTOM),
 				cb.not(rootAnalyzer.get(Analyzer_.id).in(idsToExcludeQuery)));
 
 			return s.createQuery(criteriaQuery).getResultList();
@@ -232,6 +249,7 @@ public class AnalyzerService extends BaseK9EntityService<Analyzer, AnalyzerDTO> 
 				.where(cb.equal(tokenFilterJoinToExclude.get(TokenFilter_.id), tokenFilterId));
 
 			criteriaQuery.where(
+				cb.equal(rootAnalyzer.get(Analyzer_.type), CUSTOM),
 				cb.not(rootAnalyzer.get(Analyzer_.id).in(idsToExcludeQuery)));
 
 			return s.createQuery(criteriaQuery).getResultList();
@@ -308,6 +326,16 @@ public class AnalyzerService extends BaseK9EntityService<Analyzer, AnalyzerDTO> 
 							.flatMap(analyzer -> {
 								var newStateAnalyzer = mapper.patch(analyzer, analyzerWithListsDTO);
 
+								// the type may be left out of a patch: check the one it leads to
+								boolean custom = isCustom(newStateAnalyzer.getType());
+
+								if (!custom && hasParts(analyzerWithListsDTO)) {
+									return Uni.createFrom().<Analyzer>failure(
+										new InvalidAnalyzerConfigurationException(
+											newStateAnalyzer.getName(),
+											newStateAnalyzer.getType()));
+								}
+
 								UniJoin.Builder<Void> builder = Uni.join().builder();
 								builder.add(Uni.createFrom().voidItem());
 
@@ -319,8 +347,15 @@ public class AnalyzerService extends BaseK9EntityService<Analyzer, AnalyzerDTO> 
 									analyzer.setTokenizer(tokenizer);
 									builder.add(s.persist(analyzer));
 								}
+								else if (!custom) {
+									analyzer.setTokenizer(null);
+									builder.add(s.persist(analyzer));
+								}
 
-								var charFilterIds = analyzerWithListsDTO.getCharFilterIds();
+								// a non custom analyzer drops the filters it still has
+								var charFilterIds = custom
+									? analyzerWithListsDTO.getCharFilterIds()
+									: Set.<Long>of();
 								if (charFilterIds != null) {
 									var oldCharFilters = newStateAnalyzer.getCharFilters();
 									for (CharFilter oldCharFilter : oldCharFilters) {
@@ -334,7 +369,9 @@ public class AnalyzerService extends BaseK9EntityService<Analyzer, AnalyzerDTO> 
 									}
 								}
 
-								var tokenFilterIds = analyzerWithListsDTO.getTokenFilterIds();
+								var tokenFilterIds = custom
+									? analyzerWithListsDTO.getTokenFilterIds()
+									: Set.<Long>of();
 								if (tokenFilterIds != null) {
 									var oldTokenFilters = newStateAnalyzer.getTokenFilters();
 									for (TokenFilter oldTokenFilter : oldTokenFilters) {
@@ -358,7 +395,9 @@ public class AnalyzerService extends BaseK9EntityService<Analyzer, AnalyzerDTO> 
 			);
 		}
 
-		return super.patch(analyzerId, analyzerDTO);
+		return sessionFactory.withTransaction((s, transaction) ->
+			super.patch(s, analyzerId, analyzerDTO)
+				.call(analyzer -> dropPartsUnlessCustom(s, analyzer)));
 	}
 
 	public Uni<Tuple2<Analyzer, CharFilter>> removeCharFilterFromAnalyzer(
@@ -456,6 +495,11 @@ public class AnalyzerService extends BaseK9EntityService<Analyzer, AnalyzerDTO> 
 	public Uni<Analyzer> update(long analyzerId, AnalyzerDTO analyzerDTO) {
 
 		if (analyzerDTO instanceof AnalyzerWithListsDTO analyzerWithListsDTO) {
+			if (!isCustom(analyzerWithListsDTO.getType()) && hasParts(analyzerWithListsDTO)) {
+				return Uni.createFrom().failure(new InvalidAnalyzerConfigurationException(
+					analyzerWithListsDTO.getName(), analyzerWithListsDTO.getType()));
+			}
+
 			return sessionFactory.withTransaction((s, transaction) ->
 					findById(s, analyzerId)
 							.call(analyzer -> Mutiny.fetch(analyzer.getCharFilters()))
@@ -515,6 +559,46 @@ public class AnalyzerService extends BaseK9EntityService<Analyzer, AnalyzerDTO> 
 			);
 		}
 
-		return super.update(analyzerId, analyzerDTO);
+		return sessionFactory.withTransaction((s, transaction) ->
+			super.update(s, analyzerId, analyzerDTO)
+				.call(analyzer -> dropPartsUnlessCustom(s, analyzer)));
+	}
+
+	private static boolean hasParts(AnalyzerWithListsDTO analyzerWithListsDTO) {
+		var charFilterIds = analyzerWithListsDTO.getCharFilterIds();
+		var tokenFilterIds = analyzerWithListsDTO.getTokenFilterIds();
+
+		return analyzerWithListsDTO.getTokenizerId() != null
+			|| (charFilterIds != null && !charFilterIds.isEmpty())
+			|| (tokenFilterIds != null && !tokenFilterIds.isEmpty());
+	}
+
+	/**
+	 * OpenSearch builds an analyzer from a tokenizer, char filters and token
+	 * filters only when its type is custom: any other type ignores them.
+	 */
+	private static boolean isCustom(String type) {
+		return CUSTOM.equals(type);
+	}
+
+	private static void requireCustom(Analyzer analyzer) {
+		if (!isCustom(analyzer.getType())) {
+			throw new InvalidAnalyzerConfigurationException(
+				analyzer.getName(), analyzer.getType());
+		}
+	}
+
+	private Uni<Void> dropPartsUnlessCustom(Mutiny.Session s, Analyzer analyzer) {
+		if (isCustom(analyzer.getType())) {
+			return Uni.createFrom().voidItem();
+		}
+
+		analyzer.setTokenizer(null);
+
+		return s.fetch(analyzer.getCharFilters())
+			.invoke(Set::clear)
+			.chain(() -> s.fetch(analyzer.getTokenFilters()))
+			.invoke(Set::clear)
+			.chain(s::flush);
 	}
 }
