@@ -574,10 +574,14 @@ public class AnalyzerService extends BaseK9EntityService<Analyzer, AnalyzerDTO> 
 	}
 
 	/**
-	 * OpenSearch builds an analyzer from a tokenizer, char filters and token
-	 * filters only when its type is custom: any other type ignores them.
+	 * Tells whether an analyzer type can have a tokenizer, char filters and token
+	 * filters: OpenSearch builds an analyzer from them only when its type is
+	 * custom, and any other type ignores them.
+	 *
+	 * @param type the analyzer type
+	 * @return {@code true} when the type is {@code custom}
 	 */
-	private static boolean isCustom(String type) {
+	public static boolean isCustom(String type) {
 		return CUSTOM.equals(type);
 	}
 
@@ -588,7 +592,16 @@ public class AnalyzerService extends BaseK9EntityService<Analyzer, AnalyzerDTO> 
 		}
 	}
 
-	private Uni<Void> dropPartsUnlessCustom(Mutiny.Session s, Analyzer analyzer) {
+	/**
+	 * Removes the tokenizer, the char filters and the token filters of an
+	 * analyzer that is not custom, in the session that manages it; a custom
+	 * analyzer is left as it is.
+	 *
+	 * @param s        the session the analyzer is managed by
+	 * @param analyzer the analyzer to check
+	 * @return an empty {@link Uni} once the parts are removed and flushed
+	 */
+	public Uni<Void> dropPartsUnlessCustom(Mutiny.Session s, Analyzer analyzer) {
 		if (isCustom(analyzer.getType())) {
 			return Uni.createFrom().voidItem();
 		}

@@ -57,6 +57,7 @@ import io.openk9.datasource.config.model.PlannedAction;
 import io.openk9.datasource.config.model.representation.AclMappingRepresentation;
 import io.openk9.datasource.config.model.representation.EnrichPipelineItemRepresentation;
 import io.openk9.datasource.model.AclMapping;
+import io.openk9.datasource.model.Analyzer;
 import io.openk9.datasource.model.Bucket;
 import io.openk9.datasource.model.DocTypeField;
 import io.openk9.datasource.model.EmbeddingModel;
@@ -68,7 +69,9 @@ import io.openk9.datasource.model.LargeLanguageModel;
 import io.openk9.datasource.model.PluginDriver;
 import io.openk9.datasource.model.PluginDriverDocTypeFieldKey;
 import io.openk9.datasource.model.TenantBinding;
+import io.openk9.datasource.model.dto.base.AnalyzerDTO;
 import io.openk9.datasource.model.util.K9Entity;
+import io.openk9.datasource.service.AnalyzerService;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -105,8 +108,12 @@ public class ConfigImporter {
 
 	private static final Logger log = Logger.getLogger(ConfigImporter.class);
 
+	private static final List<String> ANALYZER_PARTS =
+		List.of("tokenizer", "charFilters", "tokenFilters");
+
 	private final Mutiny.SessionFactory sessionFactory;
 	private final ConfigMatcher matcher;
+	private final AnalyzerService analyzerService;
 	private final ConfigEntityMapper configEntityMapper;
 	private final ObjectMapper objectMapper;
 
@@ -123,10 +130,12 @@ public class ConfigImporter {
 		Mutiny.SessionFactory sessionFactory,
 		ConfigMatcher matcher,
 		ConfigEntityMapper configEntityMapper,
-		ObjectMapper objectMapper) {
+		ObjectMapper objectMapper,
+		AnalyzerService analyzerService) {
 
 		this.sessionFactory = sessionFactory;
 		this.matcher = matcher;
+		this.analyzerService = analyzerService;
 		this.configEntityMapper = configEntityMapper;
 		this.objectMapper = objectMapper;
 	}
@@ -161,14 +170,16 @@ public class ConfigImporter {
 						List<String> blockingErrors =
 							new ArrayList<>(blockingErrors(pkg, plan));
 						blockingErrors.addAll(findings.errors());
+						List<String> warnings = new ArrayList<>(findings.warnings());
+						warnings.addAll(droppedAnalyzerParts(pkg, plan));
 						if (dryRun || !blockingErrors.isEmpty()) {
 							return Uni.createFrom().item(report(
 								dryRun, false, mode, plan, missingReferences, secrets,
-								blockingErrors, findings.warnings(), Map.of()));
+								blockingErrors, warnings, Map.of()));
 						}
 						return doApply(s, pkg, plan).map(resolvedIds -> report(
 							false, true, mode, plan, missingReferences, secrets,
-							List.of(), findings.warnings(), resolvedIds));
+							List.of(), warnings, resolvedIds));
 					})))
 			.onFailure(failure ->
 				failure instanceof ConfigEntitySorter.CyclicDependencyException
@@ -219,6 +230,7 @@ public class ConfigImporter {
 				yield wireAssociations(
 						s, created, entity.getReferences(), resolvedIds, true)
 					.flatMap(ignore -> s.persist(created).call(s::flush))
+					.call(() -> dropAnalyzerParts(s, created))
 					.invoke(() -> resolvedIds.put(ref, created.getId()));
 			}
 			case OVERWRITE -> s.find(entityClass, action.existingId()).flatMap(found -> {
@@ -230,9 +242,22 @@ public class ConfigImporter {
 				return wireAssociations(
 						s, target, entity.getReferences(), resolvedIds, false)
 					.flatMap(ignore -> s.persist(target).call(s::flush))
+					.call(() -> dropAnalyzerParts(s, target))
 					.invoke(() -> resolvedIds.put(ref, action.existingId()));
 			});
 		};
+	}
+
+	/**
+	 * Only a custom analyzer can have a tokenizer, char filters and token filters.
+	 * An analyzer the import leaves of another type loses them: the package may
+	 * still reference them, or the analyzer may have had them at the destination
+	 * while it was custom, which the references of the package never remove.
+	 */
+	private Uni<Void> dropAnalyzerParts(Mutiny.Session s, K9Entity entity) {
+		return entity instanceof Analyzer analyzer
+			? analyzerService.dropPartsUnlessCustom(s, analyzer)
+			: Uni.createFrom().voidItem();
 	}
 
 	private Object bindBack(ObjectNode tree, Class<?> attributesType) {
@@ -842,6 +867,39 @@ public class ConfigImporter {
 			}
 		}
 		return errors;
+	}
+
+	/**
+	 * One warning per analyzer the import writes with a type other than custom
+	 * while the package gives it a tokenizer, char filters or token filters: the
+	 * import drops them, since only a custom analyzer can have them.
+	 */
+	private static List<String> droppedAnalyzerParts(ConfigPackage pkg, ImportPlan plan) {
+		Map<String, PlannedAction> byRef = plan.byRef();
+
+		List<String> warnings = new ArrayList<>();
+		for (ConfigEntity entity : pkg.getEntities()) {
+			PlannedAction action = byRef.get(entity.getRef());
+			if (action == null
+				|| action.action() == PlannedAction.Action.SKIP
+				|| !(entity.getAttributes() instanceof AnalyzerDTO analyzer)
+				|| AnalyzerService.isCustom(analyzer.getType())) {
+
+				continue;
+			}
+			Map<String, List<String>> references = entity.getReferences();
+			boolean hasParts = references != null && ANALYZER_PARTS.stream()
+				.map(references::get)
+				.anyMatch(handles -> handles != null && !handles.isEmpty());
+			if (hasParts) {
+				warnings.add(String.format(
+					"%s (%s): the analyzer is of type [%s], so its tokenizer, char "
+						+ "filters and token filters are not imported: only a custom "
+						+ "analyzer can have them",
+					entity.getRef(), entity.getKey(), analyzer.getType()));
+			}
+		}
+		return warnings;
 	}
 
 	/**

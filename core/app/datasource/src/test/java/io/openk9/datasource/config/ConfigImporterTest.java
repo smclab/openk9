@@ -38,6 +38,7 @@ import io.openk9.datasource.config.model.PlannedAction;
 import io.openk9.datasource.config.model.representation.AclMappingRepresentation;
 import io.openk9.datasource.config.model.representation.EnrichPipelineItemRepresentation;
 import io.openk9.datasource.model.AclMapping;
+import io.openk9.datasource.model.Analyzer;
 import io.openk9.datasource.model.Autocomplete;
 import io.openk9.datasource.model.Bucket;
 import io.openk9.datasource.model.CharFilter;
@@ -59,6 +60,7 @@ import io.openk9.datasource.model.ResultAclConfig;
 import io.openk9.datasource.model.Sorting;
 import io.openk9.datasource.model.TenantBinding;
 import io.openk9.datasource.model.UserField;
+import io.openk9.datasource.model.dto.base.AnalyzerDTO;
 import io.openk9.datasource.model.dto.base.AutocompleteDTO;
 import io.openk9.datasource.model.dto.base.BucketDTO;
 import io.openk9.datasource.model.dto.base.CharFilterDTO;
@@ -74,7 +76,11 @@ import io.openk9.datasource.model.dto.base.SearchConfigDTO;
 import io.openk9.datasource.model.dto.base.SortingDTO;
 import io.openk9.datasource.model.dto.base.SuggestionCategoryDTO;
 import io.openk9.datasource.model.dto.base.TabDTO;
+import io.openk9.datasource.model.dto.base.TokenFilterDTO;
+import io.openk9.datasource.model.dto.base.TokenizerDTO;
+import io.openk9.datasource.model.dto.request.AnalyzerWithListsDTO;
 import io.openk9.datasource.model.dto.request.CreateRAGConfigurationDTO;
+import io.openk9.datasource.service.AnalyzerService;
 import io.openk9.datasource.service.AutocompleteService;
 import io.openk9.datasource.service.BucketService;
 import io.openk9.datasource.service.CharFilterService;
@@ -90,6 +96,8 @@ import io.openk9.datasource.service.ResultAclConfigService;
 import io.openk9.datasource.service.SortingService;
 import io.openk9.datasource.service.SuggestionCategoryService;
 import io.openk9.datasource.service.TabService;
+import io.openk9.datasource.service.TokenFilterService;
+import io.openk9.datasource.service.TokenizerService;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -206,6 +214,12 @@ public class ConfigImporterTest {
 		ENTITY_NAME_PREFIX + "copied-field-one";
 	private static final String COPIED_FIELD_TWO_NAME =
 		ENTITY_NAME_PREFIX + "copied-field-two";
+	private static final String TO_STANDARD_ANALYZER_NAME =
+		ENTITY_NAME_PREFIX + "to-standard-analyzer";
+	private static final String STANDARD_ANALYZER_NAME =
+		ENTITY_NAME_PREFIX + "standard-analyzer";
+	private static final String STANDARD_ANALYZER_CHAR_FILTER_NAME =
+		ENTITY_NAME_PREFIX + "standard-analyzer-char-filter";
 
 	@Inject
 	ConfigExporter configExporter;
@@ -260,6 +274,15 @@ public class ConfigImporterTest {
 
 	@Inject
 	PluginDriverService pluginDriverService;
+
+	@Inject
+	AnalyzerService analyzerService;
+
+	@Inject
+	TokenFilterService tokenFilterService;
+
+	@Inject
+	TokenizerService tokenizerService;
 
 	private static final String COUNT_JOIN_ROWS =
 		"select count(i) from EnrichPipelineItem i";
@@ -1628,6 +1651,85 @@ public class ConfigImporterTest {
 	}
 
 	@Test
+	void overwrite_to_a_non_custom_type_drops_the_analyzer_parts() {
+		// An analyzer that is standard at the source carries no references, so the
+		// overwrite alone would keep the parts it has at the destination: only a
+		// custom analyzer can have them, so they are dropped.
+
+		// 1. A custom analyzer with a tokenizer, a char filter and a token filter
+		Long analyzerId = seedCustomAnalyzerWithParts(TO_STANDARD_ANALYZER_NAME);
+
+		// 2. Overwrite from a package where the analyzer is standard
+		ConfigPackage pkg = new ConfigPackage(
+			ConfigPackage.CURRENT_SCHEMA_VERSION, null,
+			List.of(analyzerNode(
+				"ANALYZER-TO-STANDARD", TO_STANDARD_ANALYZER_NAME, "standard",
+				new LinkedHashMap<>())));
+
+		ImportReport report = configImporter
+			.importConfig(TENANT_ID, pkg, ImportMode.OVERWRITE, false)
+			.await().indefinitely();
+
+		// 3. The analyzer is standard and has no parts left
+		assertTrue(report.applied());
+		Analyzer analyzer = loadAnalyzerWithParts(analyzerId);
+		assertEquals("standard", analyzer.getType());
+		assertNull(analyzer.getTokenizer());
+		assertTrue(analyzer.getCharFilters().isEmpty());
+		assertTrue(analyzer.getTokenFilters().isEmpty());
+
+		// 4. Clean up the analyzer and its former parts
+		removeAnalyzerWithParts(TO_STANDARD_ANALYZER_NAME);
+	}
+
+	@Test
+	void a_non_custom_analyzer_is_created_without_its_parts() {
+		// A hand-crafted package (or one exported before the parts were limited to
+		// custom analyzers) gives a standard analyzer a char filter: the analyzer
+		// is created without it, and the report says so.
+
+		// 1. A package with a char filter and a standard analyzer that uses it
+		Map<String, List<String>> refs = new LinkedHashMap<>();
+		refs.put("charFilters", List.of("CHAR_FILTER-STANDARD"));
+		ConfigPackage pkg = new ConfigPackage(
+			ConfigPackage.CURRENT_SCHEMA_VERSION, null,
+			List.of(
+				charFilterNode(
+					"CHAR_FILTER-STANDARD", STANDARD_ANALYZER_CHAR_FILTER_NAME),
+				analyzerNode(
+					"ANALYZER-STANDARD", STANDARD_ANALYZER_NAME, "standard", refs)));
+
+		// 2. The preview and the apply both report the dropped parts
+		ImportReport preview = configImporter
+			.importConfig(TENANT_ID, pkg, ImportMode.SKIP, true)
+			.await().indefinitely();
+		ImportReport applied = configImporter
+			.importConfig(TENANT_ID, pkg, ImportMode.SKIP, false)
+			.await().indefinitely();
+
+		for (ImportReport report : List.of(preview, applied)) {
+			assertTrue(report.blockingErrors().isEmpty());
+			assertTrue(
+				report.warnings().stream().anyMatch(warning ->
+					warning.contains(STANDARD_ANALYZER_NAME)
+						&& warning.contains("standard")),
+				"the dropped parts must be reported: " + report.warnings());
+		}
+
+		// 3. The analyzer is created without the char filter
+		Analyzer analyzer = loadAnalyzerWithParts(
+			EntitiesUtils.getEntity(
+				STANDARD_ANALYZER_NAME, analyzerService, sessionFactory).getId());
+		assertTrue(analyzer.getCharFilters().isEmpty());
+
+		// 4. Clean up the analyzer and the char filter
+		EntitiesUtils.removeEntity(
+			STANDARD_ANALYZER_NAME, analyzerService, sessionFactory);
+		EntitiesUtils.removeEntity(
+			STANDARD_ANALYZER_CHAR_FILTER_NAME, charFilterService, sessionFactory);
+	}
+
+	@Test
 	void create_without_a_required_reference_is_blocked() {
 		// A new autocomplete whose fields are not in the package: written, it would
 		// break the non-empty constraint on fields, so the plan is rejected before
@@ -2482,6 +2584,64 @@ public class ConfigImporterTest {
 
 	private static String tabName(String bucketName, int index) {
 		return bucketName + " tab-" + index;
+	}
+
+	private static ConfigEntity analyzerNode(
+		String ref, String name, String type, Map<String, List<String>> references) {
+
+		return new ConfigEntity(
+			ref, ConfigEntityType.ANALYZER, name,
+			AnalyzerDTO.builder()
+				.name(name)
+				.type(type)
+				.jsonConfig("{\"type\":\"" + type + "\"}")
+				.build(),
+			references, null);
+	}
+
+	private Analyzer loadAnalyzerWithParts(Long analyzerId) {
+		return sessionFactory.withTransaction(TENANT_ID, (s, t) ->
+			s.find(Analyzer.class, analyzerId)
+				.call(analyzer -> s.fetch(analyzer.getCharFilters()))
+				.call(analyzer -> s.fetch(analyzer.getTokenFilters()))
+		).await().indefinitely();
+	}
+
+	private void removeAnalyzerWithParts(String analyzerName) {
+		EntitiesUtils.removeEntity(analyzerName, analyzerService, sessionFactory);
+		EntitiesUtils.removeEntity(
+			analyzerName + " char filter", charFilterService, sessionFactory);
+		EntitiesUtils.removeEntity(
+			analyzerName + " token filter", tokenFilterService, sessionFactory);
+		EntitiesUtils.removeEntity(
+			analyzerName + " tokenizer", tokenizerService, sessionFactory);
+	}
+
+	private Long seedCustomAnalyzerWithParts(String analyzerName) {
+		Long charFilterId = charFilterService.create(CharFilterDTO.builder()
+			.name(analyzerName + " char filter")
+			.type("html_strip")
+			.build()
+		).await().indefinitely().getId();
+		Long tokenFilterId = tokenFilterService.create(TokenFilterDTO.builder()
+			.name(analyzerName + " token filter")
+			.type("lowercase")
+			.build()
+		).await().indefinitely().getId();
+		Long tokenizerId = tokenizerService.create(TokenizerDTO.builder()
+			.name(analyzerName + " tokenizer")
+			.type("whitespace")
+			.build()
+		).await().indefinitely().getId();
+
+		return analyzerService.create(AnalyzerWithListsDTO.builder()
+			.name(analyzerName)
+			.type("custom")
+			.charFilterIds(Set.of(charFilterId))
+			.tokenFilterIds(Set.of(tokenFilterId))
+			.tokenizerId(tokenizerId)
+			.build()
+		).await().indefinitely().getId();
 	}
 
 	private static ConfigEntity tabNode(String ref, String name) {
