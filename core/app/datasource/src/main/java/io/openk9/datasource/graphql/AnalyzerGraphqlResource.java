@@ -113,12 +113,17 @@ public class AnalyzerGraphqlResource {
 	}
 
 	@Mutation
+	@Deprecated
+	@Description("Deprecated: use analyzerWithLists with tokenizerId instead")
 	public Uni<Tuple2<Analyzer, Tokenizer>> bindTokenizerToAnalyzer(
 		@Id long analyzerId, @Id long tokenizerId) {
 		return withMessage(_analyzerService.bindTokenizer(analyzerId, tokenizerId));
 	}
 
 	@Mutation
+	@Deprecated
+	@Description("Deprecated: use analyzerWithLists, not as a patch, "
+		+ "with a null tokenizerId instead")
 	public Uni<Tuple2<Analyzer, Tokenizer>> unbindTokenizerFromAnalyzer(
 		@Id long analyzerId) {
 		return _analyzerService.unbindTokenizer(analyzerId);
@@ -143,12 +148,16 @@ public class AnalyzerGraphqlResource {
 	}
 
 	@Mutation
+	@Deprecated
+	@Description("Deprecated: use analyzerWithLists with tokenFilterIds instead")
 	public Uni<Analyzer> removeTokenFilterListFromAnalyzer(
 		long analyzerId) {
 		return _analyzerService.removeTokenFilterListFromAnalyzer(analyzerId);
 	}
 
 	@Mutation
+	@Deprecated
+	@Description("Deprecated: use analyzerWithLists with charFilterIds instead")
 	public Uni<Analyzer> removeCharFilterListFromAnalyzer(long analyzerId){
 		return _analyzerService.removeCharFilterListFromAnalyzer(analyzerId);
 	}
@@ -169,6 +178,8 @@ public class AnalyzerGraphqlResource {
 	}
 
 	@Mutation
+	@Deprecated
+	@Description("Deprecated: use analyzerWithLists with charFilterIds instead")
 	public Uni<Tuple2<Analyzer, CharFilter>> removeCharFilterFromAnalyzer(
 		@Id long id, @Id long charFilterId) {
 		return _analyzerService.removeCharFilterFromAnalyzer(id, charFilterId);
@@ -176,6 +187,8 @@ public class AnalyzerGraphqlResource {
 
 
 	@Mutation
+	@Deprecated
+	@Description("Deprecated: use analyzerWithLists instead")
 	public Uni<Response<Analyzer>> analyzer(
 		@Id Long id, AnalyzerDTO analyzerDTO,
 		@DefaultValue("false") boolean patch) {
@@ -191,6 +204,8 @@ public class AnalyzerGraphqlResource {
 	}
 
 	@Mutation
+	@Deprecated
+	@Description("Deprecated: use analyzerWithLists with tokenFilterIds instead")
 	public Uni<Tuple2<Analyzer, TokenFilter>> removeTokenFilterFromAnalyzer(
 		@Id long id, @Id long tokenFilterId) {
 		return _analyzerService.removeTokenFilterFromAnalyzer(id, tokenFilterId);
