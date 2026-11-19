@@ -258,7 +258,7 @@ async function ensureAnalyzer(schemaName, name, type) {
   const data = await graphqlQuery(
     schemaName,
     `mutation {
-      analyzer(analyzerDTO: {
+      analyzerWithLists(analyzerWithListsDTO: {
         name: "${name}"
         type: "${type}"
         jsonConfig: "${jsonConfigEscaped}"
@@ -267,24 +267,51 @@ async function ensureAnalyzer(schemaName, name, type) {
     `Create Analyzer ${name}`
   );
 
-  const id = data?.analyzer?.entity?.id ?? null;
+  const id = data?.analyzerWithLists?.entity?.id ?? null;
   console.log(id != null
     ? `  Analyzer "${name}" created.`
     : `  Analyzer "${name}": creation failed.`);
   return id;
 }
 
+// docTypeFieldWithAnalyzer patches the whole field: it gets back the values
+// the field already has, so that only the analyzer changes.
 async function bindAnalyzer(schemaName, docTypeFieldId, analyzerId, label) {
-  const result = await graphqlQuery(
+  const field = (await graphqlQuery(
     schemaName,
-    `mutation { bindAnalyzerToDocTypeField(docTypeFieldId: ${docTypeFieldId}, analyzerId: ${analyzerId}) { left { id } } }`,
+    `{ docTypeField(id: ${docTypeFieldId}) {
+      name fieldName fieldType searchable sortable boost docType { id }
+    } }`,
+    `Query ${label}`
+  ))?.docTypeField;
+
+  const result = field?.docType == null ? null : await graphqlQuery(
+    schemaName,
+    `mutation {
+      docTypeFieldWithAnalyzer(
+        docTypeId: ${field.docType.id}
+        docTypeFieldId: ${docTypeFieldId}
+        docTypeFieldName: "${field.name}"
+        patch: true
+        docTypeFieldWithAnalyzerDTO: {
+          name: "${field.name}"
+          fieldName: "${field.fieldName}"
+          fieldType: ${field.fieldType}
+          searchable: ${field.searchable}
+          sortable: ${field.sortable}
+          boost: ${field.boost}
+          analyzerId: ${analyzerId}
+        }
+      ) { entity { id } }
+    }`,
     `Bind analyzer to ${label}`
   );
 
-  console.log(result
+  const bound = result?.docTypeFieldWithAnalyzer?.entity?.id != null;
+  console.log(bound
     ? `  Analyzer bound to "${label}".`
     : `  Analyzer bind to "${label}" failed.`);
-  return result != null;
+  return bound;
 }
 
 async function ensureSubField(schemaName, fieldMap, parentName, leafName, fieldType, searchable) {
