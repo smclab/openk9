@@ -131,12 +131,17 @@ public class DocTypeFieldGraphqlResource {
 	}
 
 	@Mutation
+	@Deprecated
+	@Description("Deprecated: use docTypeFieldWithAnalyzer with analyzerId instead")
 	public Uni<Tuple2<DocTypeField, Analyzer>> bindAnalyzerToDocTypeField(
 		@Id long docTypeFieldId, @Id long analyzerId) {
 		return docTypeFieldService.bindAnalyzer(docTypeFieldId, analyzerId);
 	}
 
 	@Mutation
+	@Deprecated
+	@Description("Deprecated: use docTypeFieldWithAnalyzer, not as a patch, "
+		+ "with a null analyzerId instead")
 	public Uni<Tuple2<DocTypeField, Analyzer>> unbindAnalyzerFromDocTypeField(
 		@Id long docTypeFieldId) {
 		return docTypeFieldService.unbindAnalyzer(docTypeFieldId);
