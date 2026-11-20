@@ -109,6 +109,73 @@ def query_parser(
     )
 
 
+# The guardrails count the answer in stream pieces of about four characters,
+# while the RAG configuration gives the interval between two checks in characters.
+CHARS_PER_STREAM_CHUNK = 4
+
+GUARDRAIL_PROVIDER_BLOCKS = ("aws_bedrock", "google_model_armor", "openai_moderation")
+
+
+def _chunk_interval(chunk_interval_chars):
+    """Stream pieces between two checks of the output guardrail, at least one."""
+    return max(1, -(-chunk_interval_chars // CHARS_PER_STREAM_CHUNK))
+
+
+def _optional(message, field):
+    return getattr(message, field) if message.HasField(field) else None
+
+
+def _guardrail_provider(section, side):
+    """The provider of a typed guardrail section, as the jsonConfig carries it:
+    the provider name and one block per provider, filled only for the chosen one.
+
+    Without a provider the LLM of the tenant classifies. Model Armor checks an
+    answer with its response variant.
+    """
+    provider_keys = {f"{side}_guardrail_provider": ""}
+    for block in GUARDRAIL_PROVIDER_BLOCKS:
+        provider_keys[f"{side}_guardrail_{block}"] = {}
+    if not section.HasField("provider"):
+        return provider_keys
+
+    provider = section.provider
+    if provider.type == searcher_pb2.GUARDRAIL_PROVIDER_TYPE_AWS_BEDROCK:
+        block = "aws_bedrock"
+        name = block
+        params = {
+            "guardrail_identifier": _optional(provider, "guardrailIdentifier"),
+            "guardrail_version": _optional(provider, "guardrailVersion"),
+            "model": _optional(provider, "model"),
+            "region": _optional(provider, "region"),
+            "api_key": _optional(provider, "apiKey"),
+        }
+    elif provider.type == searcher_pb2.GUARDRAIL_PROVIDER_TYPE_GOOGLE_MODEL_ARMOR:
+        block = "google_model_armor"
+        name = "google_model_armor_response" if side == "output" else block
+        params = {
+            "project_id": _optional(provider, "projectId"),
+            "template_id": _optional(provider, "templateId"),
+            "region": _optional(provider, "region"),
+        }
+        if provider.HasField("googleCredentials"):
+            params["google_credentials"] = json_format.MessageToDict(
+                provider.googleCredentials
+            )
+    else:
+        block = "openai_moderation"
+        name = block
+        params = {"api_key": _optional(provider, "apiKey")}
+
+    provider_keys[f"{side}_guardrail_provider"] = name
+    provider_keys[f"{side}_guardrail_{block}"] = params
+    return provider_keys
+
+
+def _named_entries(entries):
+    """Guardrail categories or intent domains of the tenant, as name/description."""
+    return [{"name": entry.name, "description": entry.description} for entry in entries]
+
+
 def get_rag_configuration(grpc_host, tenant_id, rag_type):
     """
     Retrieve RAG (Retrieval-Augmented Generation) configuration from gRPC service.
@@ -157,6 +224,8 @@ def get_rag_configuration(grpc_host, tenant_id, rag_type):
         - Includes multiple prompt templates for different scenarios
         - Handles document chunking and retrieval optimization
         - Converts protobuf JSON configuration to Python dictionary
+        - Reads each typed section of the response; a section the core does not
+          send yet falls back to the jsonConfig keys, with their defaults
         - Supports metadata for extended configuration options
 
     .. warning::
@@ -191,87 +260,170 @@ def get_rag_configuration(grpc_host, tenant_id, rag_type):
                 )
             )
 
-        prompt = response.prompt
-        prompt_no_rag = response.promptNoRag
-        rephrase_prompt = response.rephrasePrompt
-        rag_tool_description = response.ragToolDescription
-        chunk_window = response.chunkWindow
-        reformulate = response.reformulate
-        enable_conversation_title = response.enableConversationTitle
-        range_values = response.range
         json_config = json_format.MessageToDict(response.jsonConfig)
-        rerank = json_config.get("rerank")
-        metadata = json_config.get("metadata")
-        analyze_query_prompt = json_config.get("analyze_query_prompt", "")
-        enable_real_time_evaluation = json_config.get(
-            "enable_real_time_evaluation", False
-        )
-        bypass_rag = json_config.get("bypass_rag", False)
-        answer_only_with_context = json_config.get("answer_only_with_context", True)
-        score_threshold = json_config.get("score_threshold", 0.3)
 
-        enable_input_guardrail = json_config.get("enable_input_guardrail", True)
-        input_guardrail_threshold = json_config.get("input_guardrail_threshold", 0)
-        input_guardrail_provider = json_config.get("input_guardrail_provider", "")
-        input_guardrail_aws_bedrock = json_config.get("input_guardrail_aws_bedrock", {})
-        input_guardrail_google_model_armor = json_config.get(
-            "input_guardrail_google_model_armor", {}
-        )
-        input_guardrail_openai_moderation = json_config.get(
-            "input_guardrail_openai_moderation", {}
-        )
+        # Each typed section wins over the jsonConfig; a core that does not send
+        # the section yet leaves the values to the jsonConfig, with their defaults.
+        if response.HasField("prompts"):
+            prompts = response.prompts
+            prompt = prompts.prompt
+            prompt_no_rag = prompts.promptNoRag
+            rephrase_prompt = prompts.rephrasePrompt
+            rag_tool_description = prompts.routerPrompt
+            analyze_query_prompt = prompts.analyzeQueryPrompt
+            orchestrator_prompt = _optional(prompts, "orchestratorInstructions")
+            discovery_prompt = _optional(prompts, "discoveryInstructions")
+        else:
+            prompt = response.prompt
+            prompt_no_rag = response.promptNoRag
+            rephrase_prompt = response.rephrasePrompt
+            rag_tool_description = response.ragToolDescription
+            analyze_query_prompt = json_config.get("analyze_query_prompt", "")
+            orchestrator_prompt = json_config.get("orchestrator_prompt")
+            discovery_prompt = json_config.get("discovery_prompt")
 
-        enable_output_guardrail = json_config.get("enable_output_guardrail", True)
-        output_guardrail_type = json_config.get("output_guardrail_type", 1)
-        output_guardrail_chunk_interval = json_config.get(
-            "output_guardrail_chunk_interval", 10
-        )
-        output_guardrail_threshold = json_config.get("output_guardrail_threshold", 0)
-        output_guardrail_provider = json_config.get("output_guardrail_provider", "")
-        output_guardrail_aws_bedrock = json_config.get(
-            "output_guardrail_aws_bedrock", {}
-        )
-        output_guardrail_google_model_armor = json_config.get(
-            "output_guardrail_google_model_armor", {}
-        )
-        output_guardrail_openai_moderation = json_config.get(
-            "output_guardrail_openai_moderation", {}
-        )
-        scope_gate_prefix_chars = json_config.get("scope_gate_prefix_chars", 250)
-        scope_gate_domain_description = json_config.get(
-            "scope_gate_domain_description", ""
-        )
-        scope_gate_redirect_message = json_config.get(
-            "scope_gate_redirect_message",
-            "Posso aiutarti solo su temi di questo dominio.",
-        )
+        if response.HasField("retrieval"):
+            retrieval = response.retrieval
+            chunk_window = retrieval.chunkWindow
+            range_values = [retrieval.rangeStart, retrieval.rangeEnd]
+            score_threshold = retrieval.scoreCutoffRatio
+            rerank = retrieval.rerank
+            metadata = (
+                json_format.MessageToDict(retrieval.metadataMapping)
+                if retrieval.HasField("metadataMapping")
+                else None
+            )
+        else:
+            chunk_window = response.chunkWindow
+            range_values = response.range
+            score_threshold = json_config.get("score_threshold", 0.3)
+            rerank = json_config.get("rerank")
+            metadata = json_config.get("metadata")
 
-        domain_threshold = json_config.get("domain_threshold", 0.7)
+        if response.HasField("behaviour"):
+            behaviour = response.behaviour
+            reformulate = behaviour.reformulate
+            enable_conversation_title = behaviour.enableConversationTitle
+            enable_real_time_evaluation = behaviour.enableRealTimeEvaluation
+            bypass_rag = behaviour.bypassRag
+            answer_only_with_context = behaviour.answerOnlyWithContext
+        else:
+            reformulate = response.reformulate
+            enable_conversation_title = response.enableConversationTitle
+            enable_real_time_evaluation = json_config.get(
+                "enable_real_time_evaluation", False
+            )
+            bypass_rag = json_config.get("bypass_rag", False)
+            answer_only_with_context = json_config.get("answer_only_with_context", True)
 
-        guardrail_categories = json_config.get("guardrail_categories", [])
+        if response.HasField("orchestration"):
+            orchestration = response.orchestration
+            max_iterations = _optional(orchestration, "maxIterations")
+            enable_verifier = orchestration.verifierEnabled
+            parallel_discovery = orchestration.parallelDiscovery
+            max_parallel_subtasks = orchestration.maxParallelSubtasks
+        else:
+            max_iterations = json_config.get("max_iterations")
+            enable_verifier = json_config.get("enable_verifier", False)
+            parallel_discovery = json_config.get("parallel_discovery", False)
+            max_parallel_subtasks = json_config.get("max_parallel_subtasks")
 
-        input_guardrail = {
-            "enable_input_guardrail": enable_input_guardrail,
-            "input_guardrail_threshold": input_guardrail_threshold,
-            "input_guardrail_provider": input_guardrail_provider,
-            "input_guardrail_aws_bedrock": input_guardrail_aws_bedrock,
-            "input_guardrail_google_model_armor": input_guardrail_google_model_armor,
-            "input_guardrail_openai_moderation": input_guardrail_openai_moderation,
-        }
+        if response.HasField("inputGuardrail"):
+            section = response.inputGuardrail
+            input_guardrail = {
+                "enable_input_guardrail": section.enabled,
+                "input_guardrail_threshold": section.threshold,
+                **_guardrail_provider(section, "input"),
+            }
+        else:
+            input_guardrail = {
+                "enable_input_guardrail": json_config.get(
+                    "enable_input_guardrail", True
+                ),
+                "input_guardrail_threshold": json_config.get(
+                    "input_guardrail_threshold", 0
+                ),
+                "input_guardrail_provider": json_config.get(
+                    "input_guardrail_provider", ""
+                ),
+                "input_guardrail_aws_bedrock": json_config.get(
+                    "input_guardrail_aws_bedrock", {}
+                ),
+                "input_guardrail_google_model_armor": json_config.get(
+                    "input_guardrail_google_model_armor", {}
+                ),
+                "input_guardrail_openai_moderation": json_config.get(
+                    "input_guardrail_openai_moderation", {}
+                ),
+            }
 
-        output_guardrail = {
-            "enable_output_guardrail": enable_output_guardrail,
-            "output_guardrail_type": output_guardrail_type,
-            "output_guardrail_chunk_interval": output_guardrail_chunk_interval,
-            "output_guardrail_threshold": output_guardrail_threshold,
-            "output_guardrail_provider": output_guardrail_provider,
-            "output_guardrail_aws_bedrock": output_guardrail_aws_bedrock,
-            "output_guardrail_google_model_armor": output_guardrail_google_model_armor,
-            "output_guardrail_openai_moderation": output_guardrail_openai_moderation,
-            "scope_gate_prefix_chars": scope_gate_prefix_chars,
-            "scope_gate_domain_description": scope_gate_domain_description,
-            "scope_gate_redirect_message": scope_gate_redirect_message,
-        }
+        if response.HasField("outputGuardrail"):
+            section = response.outputGuardrail
+            output_guardrail = {
+                "enable_output_guardrail": section.enabled,
+                "output_guardrail_type": section.mode,
+                "output_guardrail_chunk_interval": _chunk_interval(
+                    section.chunkIntervalChars
+                ),
+                "output_guardrail_threshold": section.threshold,
+                **_guardrail_provider(section, "output"),
+                "scope_gate_prefix_chars": section.scopeGatePrefixChars,
+                "scope_gate_domain_description": section.scopeGateDomainDescription,
+                "scope_gate_redirect_message": section.scopeGateRedirectMessage,
+            }
+        else:
+            output_guardrail = {
+                "enable_output_guardrail": json_config.get(
+                    "enable_output_guardrail", True
+                ),
+                "output_guardrail_type": json_config.get("output_guardrail_type", 1),
+                "output_guardrail_chunk_interval": json_config.get(
+                    "output_guardrail_chunk_interval", 10
+                ),
+                "output_guardrail_threshold": json_config.get(
+                    "output_guardrail_threshold", 0
+                ),
+                "output_guardrail_provider": json_config.get(
+                    "output_guardrail_provider", ""
+                ),
+                "output_guardrail_aws_bedrock": json_config.get(
+                    "output_guardrail_aws_bedrock", {}
+                ),
+                "output_guardrail_google_model_armor": json_config.get(
+                    "output_guardrail_google_model_armor", {}
+                ),
+                "output_guardrail_openai_moderation": json_config.get(
+                    "output_guardrail_openai_moderation", {}
+                ),
+                "scope_gate_prefix_chars": json_config.get(
+                    "scope_gate_prefix_chars", 250
+                ),
+                "scope_gate_domain_description": json_config.get(
+                    "scope_gate_domain_description", ""
+                ),
+                "scope_gate_redirect_message": json_config.get(
+                    "scope_gate_redirect_message",
+                    "Posso aiutarti solo su temi di questo dominio.",
+                ),
+            }
+
+        if response.HasField("intentDetection"):
+            intent_detection = response.intentDetection
+            enable_intent_detection = intent_detection.enabled
+            domain_threshold = intent_detection.threshold
+            llm_candidates = (
+                intent_detection.llmCandidates
+                if intent_detection.HasField("llmCandidates")
+                else None
+            )
+        else:
+            enable_intent_detection = json_config.get("enable_intent_detection", True)
+            domain_threshold = json_config.get("domain_threshold", 0.7)
+            llm_candidates = None
+
+        guardrail_categories = _named_entries(
+            response.guardrailCategories
+        ) or json_config.get("guardrail_categories", [])
 
         guardrails_configuration = {
             "input_guardrail": input_guardrail,
@@ -297,13 +449,15 @@ def get_rag_configuration(grpc_host, tenant_id, rag_type):
             "metadata": metadata,
             "guardrails_configuration": guardrails_configuration,
             "domain_threshold": domain_threshold,
-            "max_iterations": json_config.get("max_iterations"),
-            "enable_verifier": json_config.get("enable_verifier", False),
-            "parallel_discovery": json_config.get("parallel_discovery", False),
-            "max_parallel_subtasks": json_config.get("max_parallel_subtasks"),
-            "enable_intent_detection": json_config.get("enable_intent_detection", True),
-            "orchestrator_prompt": json_config.get("orchestrator_prompt"),
-            "discovery_prompt": json_config.get("discovery_prompt"),
+            "max_iterations": max_iterations,
+            "enable_verifier": enable_verifier,
+            "parallel_discovery": parallel_discovery,
+            "max_parallel_subtasks": max_parallel_subtasks,
+            "enable_intent_detection": enable_intent_detection,
+            "llm_candidates": llm_candidates,
+            "intent_domains": _named_entries(response.intentDomains),
+            "orchestrator_prompt": orchestrator_prompt,
+            "discovery_prompt": discovery_prompt,
         }
 
         return configuration

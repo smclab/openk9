@@ -21,6 +21,9 @@ and flattens the answer into the configuration dict the graph reads.
 Every response field and every jsonConfig key lands on its own output key; a
 key absent from jsonConfig falls back to its documented default, so a tenant
 that configures nothing still gets a working, guarded pipeline.
+
+A typed section of the response wins over the jsonConfig keys it replaces; a
+core that does not send the section leaves them to the jsonConfig.
 """
 
 from unittest.mock import MagicMock, patch
@@ -59,6 +62,7 @@ FULL_JSON_CONFIG = {
     "scope_gate_domain_description": "corsi Liferay",
     "scope_gate_redirect_message": "Solo corsi Liferay.",
     "domain_threshold": 0.9,
+    "enable_intent_detection": False,
     "guardrail_categories": ["violence", "hate"],
     "query_image_to_llm": False,
     "source_images_to_llm": False,
@@ -151,6 +155,9 @@ def test_every_field_and_json_key_reaches_its_output_key():
             "guardrail_categories": ["violence", "hate"],
         },
         "domain_threshold": 0.9,
+        "enable_intent_detection": False,
+        "llm_candidates": None,
+        "intent_domains": [],
         "query_image_to_llm": False,
         "source_images_to_llm": False,
     }
@@ -203,6 +210,9 @@ def test_an_empty_json_config_yields_the_defaults():
             "guardrail_categories": [],
         },
         "domain_threshold": 0.7,
+        "enable_intent_detection": True,
+        "llm_candidates": None,
+        "intent_domains": [],
         "query_image_to_llm": True,
         "source_images_to_llm": True,
     }
@@ -231,3 +241,328 @@ def test_any_failure_is_an_opaque_internal_error(failure):
 
     assert error.value.status_code == 500
     assert error.value.detail == grpc_client.UNEXPECTED_ERROR_MESSAGE
+
+
+def _struct(values):
+    struct = Struct()
+    struct.update(values)
+    return struct
+
+
+def _sections(**overrides):
+    """Every typed section, with the values the jsonConfig tests use."""
+    sections = {
+        "prompts": searcher_pb2.RAGPrompts(
+            prompt="usa il contesto",
+            promptNoRag="rispondi da solo",
+            rephrasePrompt="riformula",
+            analyzeQueryPrompt="analizza la domanda",
+            routerPrompt="cerca nei documenti",
+        ),
+        "retrieval": searcher_pb2.RAGRetrieval(
+            rangeStart=0,
+            rangeEnd=7,
+            chunkWindow=3,
+            scoreCutoffRatio=0.45,
+            rerank=True,
+            metadataMapping=_struct({"source": "kb"}),
+        ),
+        "behaviour": searcher_pb2.RAGBehaviour(
+            reformulate=True,
+            bypassRag=True,
+            answerOnlyWithContext=False,
+            enableConversationTitle=True,
+            enableRealTimeEvaluation=True,
+            queryImageToLlm=False,
+            sourceImagesToLlm=False,
+        ),
+        "inputGuardrail": searcher_pb2.InputGuardrail(enabled=False, threshold=0.8),
+        "outputGuardrail": searcher_pb2.OutputGuardrail(
+            enabled=False,
+            mode=searcher_pb2.OUTPUT_GUARDRAIL_MODE_SCOPE_GATE,
+            chunkIntervalChars=100,
+            threshold=0.6,
+            scopeGatePrefixChars=600,
+            scopeGateDomainDescription="corsi Liferay",
+            scopeGateRedirectMessage="Solo corsi Liferay.",
+        ),
+        "intentDetection": searcher_pb2.IntentDetection(enabled=False, threshold=0.9),
+    }
+    sections.update(overrides)
+    return sections
+
+
+# The jsonConfig a core without the typed sections sends for _sections().
+EQUIVALENT_JSON_CONFIG = {
+    "rerank": True,
+    "metadata": {"source": "kb"},
+    "analyze_query_prompt": "analizza la domanda",
+    "enable_real_time_evaluation": True,
+    "bypass_rag": True,
+    "answer_only_with_context": False,
+    "score_threshold": 0.45,
+    "enable_input_guardrail": False,
+    "input_guardrail_threshold": 0.8,
+    "input_guardrail_provider": "",
+    "enable_output_guardrail": False,
+    "output_guardrail_type": 3,
+    "output_guardrail_chunk_interval": 25,
+    "output_guardrail_threshold": 0.6,
+    "output_guardrail_provider": "",
+    "scope_gate_prefix_chars": 600,
+    "scope_gate_domain_description": "corsi Liferay",
+    "scope_gate_redirect_message": "Solo corsi Liferay.",
+    "enable_intent_detection": False,
+    "domain_threshold": 0.9,
+    "guardrail_categories": [{"name": "violence", "description": "violenza"}],
+    "query_image_to_llm": False,
+    "source_images_to_llm": False,
+}
+
+
+def _typed_response(json_config=None, **fields):
+    response = _response(json_config or {})
+    for name, value in fields.items():
+        if isinstance(value, list):
+            getattr(response, name).extend(value)
+        else:
+            getattr(response, name).CopyFrom(value)
+    return response
+
+
+def _configuration_of(response):
+    configuration, _ = _get_rag_configuration(MagicMock(return_value=response))
+    return configuration
+
+
+def test_the_sections_and_the_equivalent_json_config_give_the_same_configuration():
+    typed = _configuration_of(
+        _typed_response(
+            guardrailCategories=[
+                searcher_pb2.GuardrailCategory(name="violence", description="violenza")
+            ],
+            **_sections(),
+        )
+    )
+    legacy = _configuration_of(_response(EQUIVALENT_JSON_CONFIG))
+
+    assert typed == legacy
+
+
+def test_a_typed_field_wins_over_the_json_config():
+    response = _typed_response(
+        {"output_guardrail_threshold": 0.2, "score_threshold": 0.1},
+        **_sections(),
+    )
+
+    configuration = _configuration_of(response)
+
+    output_guardrail = configuration["guardrails_configuration"]["output_guardrail"]
+    assert output_guardrail["output_guardrail_threshold"] == pytest.approx(0.6)
+    assert configuration["score_threshold"] == pytest.approx(0.45)
+
+
+def test_without_the_sections_the_json_config_is_read():
+    configuration = _configuration_of(_response({"enable_input_guardrail": False}))
+
+    input_guardrail = configuration["guardrails_configuration"]["input_guardrail"]
+    assert input_guardrail["enable_input_guardrail"] is False
+
+
+def test_the_renamed_fields_are_read_from_their_new_name():
+    response = _typed_response(
+        {"score_threshold": 0.9},
+        prompts=searcher_pb2.RAGPrompts(routerPrompt="cerca nei bandi"),
+        retrieval=searcher_pb2.RAGRetrieval(scoreCutoffRatio=0),
+        outputGuardrail=searcher_pb2.OutputGuardrail(
+            mode=searcher_pb2.OUTPUT_GUARDRAIL_MODE_STREAMING
+        ),
+    )
+
+    configuration = _configuration_of(response)
+
+    assert configuration["rag_tool_description"] == "cerca nei bandi"
+    # 0 disables the cut and must not fall back to the jsonConfig
+    assert configuration["score_threshold"] == 0
+    output_guardrail = configuration["guardrails_configuration"]["output_guardrail"]
+    assert output_guardrail["output_guardrail_type"] == 2
+
+
+@pytest.mark.parametrize(
+    ("chars", "pieces"), [(100, 25), (40, 10), (41, 11), (1, 1), (0, 1)]
+)
+def test_the_check_interval_in_characters_becomes_stream_pieces(chars, pieces):
+    response = _typed_response(
+        outputGuardrail=searcher_pb2.OutputGuardrail(chunkIntervalChars=chars)
+    )
+
+    configuration = _configuration_of(response)
+
+    output_guardrail = configuration["guardrails_configuration"]["output_guardrail"]
+    assert output_guardrail["output_guardrail_chunk_interval"] == pieces
+
+
+@pytest.mark.parametrize(
+    ("side", "provider", "name", "block", "params"),
+    [
+        (
+            "input",
+            searcher_pb2.GuardrailProviderConfig(
+                type=searcher_pb2.GUARDRAIL_PROVIDER_TYPE_OPENAI_MODERATION,
+                apiKey="sk-moderation",
+            ),
+            "openai_moderation",
+            "openai_moderation",
+            {"api_key": "sk-moderation"},
+        ),
+        (
+            "input",
+            searcher_pb2.GuardrailProviderConfig(
+                type=searcher_pb2.GUARDRAIL_PROVIDER_TYPE_AWS_BEDROCK,
+                apiKey="bedrock-key",
+                region="eu-north-1",
+                model="eu.anthropic.claude-haiku-4-5",
+                guardrailIdentifier="gr-1",
+                guardrailVersion="2",
+            ),
+            "aws_bedrock",
+            "aws_bedrock",
+            {
+                "guardrail_identifier": "gr-1",
+                "guardrail_version": "2",
+                "model": "eu.anthropic.claude-haiku-4-5",
+                "region": "eu-north-1",
+                "api_key": "bedrock-key",
+            },
+        ),
+        (
+            "input",
+            searcher_pb2.GuardrailProviderConfig(
+                type=searcher_pb2.GUARDRAIL_PROVIDER_TYPE_GOOGLE_MODEL_ARMOR,
+                projectId="progetto",
+                templateId="modello",
+                region="europe-west4",
+                googleCredentials=_struct({"type": "service_account"}),
+            ),
+            "google_model_armor",
+            "google_model_armor",
+            {
+                "project_id": "progetto",
+                "template_id": "modello",
+                "region": "europe-west4",
+                "google_credentials": {"type": "service_account"},
+            },
+        ),
+        (
+            "output",
+            searcher_pb2.GuardrailProviderConfig(
+                type=searcher_pb2.GUARDRAIL_PROVIDER_TYPE_GOOGLE_MODEL_ARMOR,
+                projectId="progetto",
+                templateId="modello",
+                region="europe-west4",
+            ),
+            # an answer is checked with the response variant
+            "google_model_armor_response",
+            "google_model_armor",
+            {
+                "project_id": "progetto",
+                "template_id": "modello",
+                "region": "europe-west4",
+            },
+        ),
+    ],
+)
+def test_the_provider_comes_from_the_section(side, provider, name, block, params):
+    section_class = (
+        searcher_pb2.InputGuardrail if side == "input" else searcher_pb2.OutputGuardrail
+    )
+    stale_blocks = {
+        f"{side}_guardrail_provider": "aws_bedrock",
+        f"{side}_guardrail_aws_bedrock": {"api_key": "vecchia"},
+    }
+    response = _typed_response(
+        stale_blocks,
+        **{f"{side}Guardrail": section_class(enabled=True, provider=provider)},
+    )
+
+    configuration = _configuration_of(response)
+
+    guardrail = configuration["guardrails_configuration"][f"{side}_guardrail"]
+    assert guardrail[f"{side}_guardrail_provider"] == name
+    for other in ("aws_bedrock", "google_model_armor", "openai_moderation"):
+        expected = params if other == block else {}
+        assert guardrail[f"{side}_guardrail_{other}"] == expected
+
+
+def test_without_a_provider_the_llm_of_the_tenant_classifies():
+    response = _typed_response(
+        {"input_guardrail_provider": "openai_moderation"},
+        inputGuardrail=searcher_pb2.InputGuardrail(enabled=True),
+    )
+
+    configuration = _configuration_of(response)
+
+    input_guardrail = configuration["guardrails_configuration"]["input_guardrail"]
+    assert input_guardrail["input_guardrail_provider"] == ""
+    assert input_guardrail["input_guardrail_openai_moderation"] == {}
+
+
+def test_the_categories_of_the_tenant_win_over_the_json_config():
+    response = _typed_response(
+        {"guardrail_categories": [{"name": "vecchia", "description": ""}]},
+        guardrailCategories=[
+            searcher_pb2.GuardrailCategory(name="hate", description="odio"),
+            searcher_pb2.GuardrailCategory(name="violence", description="violenza"),
+        ],
+    )
+
+    configuration = _configuration_of(response)
+
+    assert configuration["guardrails_configuration"]["guardrail_categories"] == [
+        {"name": "hate", "description": "odio"},
+        {"name": "violence", "description": "violenza"},
+    ]
+
+
+def test_without_categories_of_the_tenant_the_json_config_ones_are_read():
+    categories = [{"name": "violence", "description": "violenza"}]
+
+    configuration = _configuration_of(_response({"guardrail_categories": categories}))
+
+    assert configuration["guardrails_configuration"]["guardrail_categories"] == (
+        categories
+    )
+
+
+def test_the_intent_detection_section_and_the_domains_are_read():
+    response = _typed_response(
+        {"domain_threshold": 0.1, "enable_intent_detection": True},
+        intentDetection=searcher_pb2.IntentDetection(
+            enabled=False, threshold=0.8, llmCandidates=3
+        ),
+        intentDomains=[
+            searcher_pb2.IntentDomain(name="bandi", description="bandi di gara")
+        ],
+    )
+
+    configuration = _configuration_of(response)
+
+    assert configuration["enable_intent_detection"] is False
+    assert configuration["domain_threshold"] == pytest.approx(0.8)
+    assert configuration["llm_candidates"] == 3
+    assert configuration["intent_domains"] == [
+        {"name": "bandi", "description": "bandi di gara"}
+    ]
+
+
+def test_unset_optional_fields_stay_unset():
+    response = _typed_response(
+        {"metadata": {"source": "kb"}},
+        retrieval=searcher_pb2.RAGRetrieval(rangeEnd=7),
+        intentDetection=searcher_pb2.IntentDetection(enabled=True),
+    )
+
+    configuration = _configuration_of(response)
+
+    assert configuration["metadata"] is None
+    assert configuration["llm_candidates"] is None
