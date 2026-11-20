@@ -206,7 +206,8 @@ message GetLLMConfigurationsRequest {
 message GetRAGConfigurationsRequest {
   reserved 1;
   reserved "virtualHost";
-  RAGType ragType = 2;
+  // Ignored: a bucket has a single RAG configuration.
+  RAGType ragType = 2 [deprecated = true];
   string tenantId = 3;
 }
 
@@ -278,11 +279,131 @@ message GetRAGConfigurationsResponse{
   bool reformulate = 3;
   string prompt = 4;
   string promptNoRag = 5;
-  string ragToolDescription = 6;
+  // Deprecated: use prompts.routerPrompt.
+  string ragToolDescription = 6 [deprecated = true];
   string rephrasePrompt = 7;
   .google.protobuf.Struct jsonConfig = 8;
   bool enableConversationTitle = 9;
   repeated int32 range = 10;
+  // The guardrail categories of the tenant.
+  repeated GuardrailCategory guardrailCategories = 11;
+  // The intent detection domains of the tenant.
+  repeated IntentDomain intentDomains = 12;
+  // The typed sections of the RAG configuration. The flat fields above and the
+  // jsonConfig stay for the RAG modules that do not read them yet.
+  RAGPrompts prompts = 13;
+  RAGRetrieval retrieval = 14;
+  RAGBehaviour behaviour = 15;
+  RAGOrchestration orchestration = 16;
+  InputGuardrail inputGuardrail = 17;
+  OutputGuardrail outputGuardrail = 18;
+  IntentDetection intentDetection = 19;
+}
+
+// An empty prompt means the default prompt of the RAG module.
+message RAGPrompts {
+  string prompt = 1;
+  string promptNoRag = 2;
+  string rephrasePrompt = 3;
+  string analyzeQueryPrompt = 4;
+  string routerPrompt = 5;
+  optional string orchestratorInstructions = 6;
+  optional string discoveryInstructions = 7;
+}
+
+message RAGRetrieval {
+  int32 rangeStart = 1;
+  int32 rangeEnd = 2;
+  int32 chunkWindow = 3;
+  // Drops the results below the best score times this ratio.
+  double scoreCutoffRatio = 4;
+  bool rerank = 5;
+  // {docType: {key: field}}: the document fields put in the metadata of the
+  // sources. Unset when there is no mapping.
+  .google.protobuf.Struct metadataMapping = 6;
+}
+
+message RAGBehaviour {
+  bool reformulate = 1;
+  bool bypassRag = 2;
+  bool answerOnlyWithContext = 3;
+  bool enableConversationTitle = 4;
+  bool enableRealTimeEvaluation = 5;
+  bool queryImageToLlm = 6;
+  bool sourceImagesToLlm = 7;
+}
+
+message RAGOrchestration {
+  // Unset: one retry and no cap on the LLM requests of the turn.
+  optional int32 maxIterations = 1;
+  bool verifierEnabled = 2;
+  bool parallelDiscovery = 3;
+  int32 maxParallelSubtasks = 4;
+}
+
+message InputGuardrail {
+  bool enabled = 1;
+  double threshold = 2;
+  // Unset: the LLM of the tenant classifies, with the guardrail categories.
+  GuardrailProviderConfig provider = 3;
+}
+
+message OutputGuardrail {
+  bool enabled = 1;
+  OutputGuardrailMode mode = 2;
+  // Characters of answer between two checks, for BUFFERED and STREAMING.
+  int32 chunkIntervalChars = 3;
+  double threshold = 4;
+  // Unset: the LLM of the tenant classifies, with the guardrail categories.
+  GuardrailProviderConfig provider = 5;
+  int32 scopeGatePrefixChars = 6;
+  string scopeGateDomainDescription = 7;
+  string scopeGateRedirectMessage = 8;
+}
+
+// The numbers are the output_guardrail_type of the jsonConfig.
+enum OutputGuardrailMode {
+  OUTPUT_GUARDRAIL_MODE_UNSPECIFIED = 0;
+  OUTPUT_GUARDRAIL_MODE_BUFFERED = 1;
+  OUTPUT_GUARDRAIL_MODE_STREAMING = 2;
+  OUTPUT_GUARDRAIL_MODE_SCOPE_GATE = 3;
+}
+
+message IntentDetection {
+  bool enabled = 1;
+  double threshold = 2;
+  // Unset: all the domains go to the LLM.
+  optional int32 llmCandidates = 3;
+}
+
+enum GuardrailProviderType {
+  GUARDRAIL_PROVIDER_TYPE_UNSPECIFIED = 0;
+  GUARDRAIL_PROVIDER_TYPE_AWS_BEDROCK = 1;
+  GUARDRAIL_PROVIDER_TYPE_GOOGLE_MODEL_ARMOR = 2;
+  GUARDRAIL_PROVIDER_TYPE_OPENAI_MODERATION = 3;
+}
+
+// A guardrail provider with its credentials: each type sets only its fields.
+message GuardrailProviderConfig {
+  GuardrailProviderType type = 1;
+  optional string apiKey = 2;
+  optional string region = 3;
+  optional string model = 4;
+  optional string guardrailIdentifier = 5;
+  optional string guardrailVersion = 6;
+  optional string projectId = 7;
+  optional string templateId = 8;
+  .google.protobuf.Struct googleCredentials = 9;
+}
+
+message GuardrailCategory {
+  string name = 1;
+  string description = 2;
+}
+
+message IntentDomain {
+  string name = 1;
+  string description = 2;
 }
 
 message GetEmbeddingModelConfigurationsResponse {
