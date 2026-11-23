@@ -439,6 +439,8 @@ def test_the_json_config_interval_in_pieces_becomes_characters(pieces, interval)
 
     output_guardrail = configuration["guardrails_configuration"]["output_guardrail"]
     assert output_guardrail["output_guardrail_chunk_interval"] == interval
+    # the jsonConfig numbers are floats, and the stream is cut at this index
+    assert type(output_guardrail["output_guardrail_chunk_interval"]) is int
 
 
 @pytest.mark.parametrize(

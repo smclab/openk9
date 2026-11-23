@@ -120,9 +120,11 @@ GUARDRAIL_PROVIDER_BLOCKS = ("aws_bedrock", "google_model_armor", "openai_modera
 
 
 def _chunk_interval_chars(chunk_interval_chars):
-    """Characters between two checks of the output guardrail, the default when not positive."""
+    """Characters between two checks of the output guardrail, the default when not positive.
+
+    An integer, since the stream is cut at it: the jsonConfig gives its numbers as floats."""
     if chunk_interval_chars > 0:
-        return chunk_interval_chars
+        return int(chunk_interval_chars)
     return DEFAULT_CHUNK_INTERVAL_CHARS
 
 
