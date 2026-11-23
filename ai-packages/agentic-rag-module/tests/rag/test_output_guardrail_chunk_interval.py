@@ -239,6 +239,18 @@ def test_streamed_answer_ending_on_an_interval_has_no_tail_check():
 
 
 @pytest.mark.parametrize("guardrail_type", [1, 2])
+@pytest.mark.parametrize("verdict", [None, ""])
+def test_an_answer_without_a_verdict_is_not_blocked(guardrail_type, verdict):
+    # no guardrail document near the answer, or an empty classification
+    graph = _graph(guardrail_type, ["a", "b", "c"], [verdict, verdict])
+
+    events = _events(graph)
+
+    assert _streamed_text(events) == "abc"
+    assert events[-1] == END
+
+
+@pytest.mark.parametrize("guardrail_type", [1, 2])
 def test_only_llm_response_chunks_are_streamed(guardrail_type):
     graph = _graph(guardrail_type, [], ["NONE"], interval=10)
     graph.graph.stream.return_value = [

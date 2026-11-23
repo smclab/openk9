@@ -3173,7 +3173,7 @@ class RagGraph:
                             )
                             result_answer = ""
 
-                            if llm_output_guardrail != "NONE":
+                            if llm_output_guardrail and llm_output_guardrail != "NONE":
                                 outcome = "BLOCKED_OUTPUT"
                                 yield json.dumps(
                                     {
@@ -3201,7 +3201,7 @@ class RagGraph:
                         result_answer, "final_tail"
                     )
 
-                    if llm_output_guardrail != "NONE":
+                    if llm_output_guardrail and llm_output_guardrail != "NONE":
                         outcome = "BLOCKED_OUTPUT"
                         yield json.dumps(
                             {"chunk": "Inappropriate content", "type": "CANCEL"}
