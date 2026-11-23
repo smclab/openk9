@@ -90,8 +90,7 @@ async def coalesce(deltas, size: int = CHUNK_SIZE):
     Group the deltas of the provider into pieces of ``size`` characters.
 
     The real deltas are a few characters each: sending them one by one would
-    multiply the CHUNK events on the wire, and the checks of the output
-    guardrail, which counts chunks rather than characters.
+    multiply the CHUNK events on the wire.
     """
     buffer = ""
     async for delta in deltas:
@@ -111,6 +110,25 @@ def sources_chunk(refs) -> list[dict]:
         for ref in refs
         if ref.ordinal is not None
     ]
+
+
+async def _cut_at_windows(pieces, size: int):
+    """
+    Yield the pieces of the answer cut where each window of ``size`` characters
+    ends, every part with whether it closes a window.
+
+    The output guardrail checks the answer every ``size`` characters, whatever
+    the length of the pieces.
+    """
+    room = size
+    async for piece in pieces:
+        while piece:
+            part, piece = piece[:room], piece[room:]
+            room -= len(part)
+            closes_window = room == 0
+            if closes_window:
+                room = size
+            yield part, closes_window
 
 
 def document_events(refs) -> Iterable[str]:
@@ -135,7 +153,7 @@ async def _guarded_chunks(
     deltas,
     *,
     output_guardrail_type: Optional[int],
-    chunk_interval: int,
+    chunk_interval_chars: int,
     output_check: Optional[Callable[[str, str], Awaitable[str]]],
     scope_check: Optional[Callable[[str], Awaitable[str]]],
     scope_gate_prefix_chars: int,
@@ -145,10 +163,10 @@ async def _guarded_chunks(
     The CHUNK events of the answer under the output guardrail of the tenant, as
     in agentic-rag-module. A blocked answer ends with a CANCEL event.
 
-    - type 1: the chunks are held back ``chunk_interval`` at a time, and sent only
-      after the answer so far passes the check;
-    - type 2: the chunks are sent as they come, and every ``chunk_interval``
-      chunks the last window of text is checked;
+    - type 1: the chunks are held back ``chunk_interval_chars`` characters at a
+      time, and sent only after the answer so far passes the check;
+    - type 2: the chunks are sent as they come, and every ``chunk_interval_chars``
+      characters the last window of text is checked;
     - type 3: the scope gate holds the first ``scope_gate_prefix_chars``
       characters back for a single check, then the rest flows freely.
     """
@@ -187,25 +205,23 @@ async def _guarded_chunks(
             for chunk in held:
                 yield _sse(chunk, "CHUNK")
     elif output_guardrail_type == 2:
-        count = 0
-        async for piece in deltas:
-            count += 1
+        async for piece, closes_window in _cut_at_windows(deltas, chunk_interval_chars):
             answer += piece
-            if count == chunk_interval:
+            if closes_window:
                 is_blocked = await blocked(answer, "chunk_interval")
-                count, answer = 0, ""
+                answer = ""
                 if is_blocked:
                     yield cancel
                     return
             yield _sse(piece, "CHUNK")
-        if count and await blocked(answer, "final_tail"):
+        if answer and await blocked(answer, "final_tail"):
             yield cancel
             return
     else:
-        async for piece in deltas:
+        async for piece, closes_window in _cut_at_windows(deltas, chunk_interval_chars):
             answer += piece
             held.append(piece)
-            if len(held) == chunk_interval:
+            if closes_window:
                 if await blocked(answer, "chunk_interval"):
                     yield cancel
                     return
@@ -237,7 +253,7 @@ async def stream_answer(
     rag_type: str,
     post_stream: Callable[[], Awaitable[tuple]],
     output_guardrail_type: Optional[int] = None,
-    chunk_interval: int = 10,
+    chunk_interval_chars: int = 40,
     output_check: Optional[Callable[[str, str], Awaitable[str]]] = None,
     scope_check: Optional[Callable[[str], Awaitable[str]]] = None,
     scope_gate_prefix_chars: int = 250,
@@ -281,7 +297,7 @@ async def stream_answer(
     async for event in _guarded_chunks(
         deltas,
         output_guardrail_type=output_guardrail_type,
-        chunk_interval=chunk_interval,
+        chunk_interval_chars=chunk_interval_chars,
         output_check=output_check,
         scope_check=scope_check,
         scope_gate_prefix_chars=scope_gate_prefix_chars,

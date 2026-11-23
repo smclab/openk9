@@ -19,7 +19,7 @@ Guardrails of the orchestrated pipeline, with the providers of agentic-rag-modul
 
 The input guardrail runs first in the turn: before the history, the intent
 detection and the orchestrator. The output guardrail checks the answer while it
-is streamed, every ``output_guardrail_chunk_interval`` chunks. Both work as in
+is streamed, every ``output_guardrail_chunk_interval`` characters. Both work as in
 agentic-rag-module:
 
 1. the text is searched among the guardrail documents of the tenant

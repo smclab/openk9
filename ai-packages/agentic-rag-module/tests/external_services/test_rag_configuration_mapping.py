@@ -142,7 +142,8 @@ def test_every_field_and_json_key_reaches_its_output_key():
             "output_guardrail": {
                 "enable_output_guardrail": False,
                 "output_guardrail_type": 3,
-                "output_guardrail_chunk_interval": 25,
+                # 25 stream pieces of four characters
+                "output_guardrail_chunk_interval": 100,
                 "output_guardrail_threshold": 0.6,
                 "output_guardrail_provider": "google_model_armor",
                 "output_guardrail_aws_bedrock": {"guardrail_id": "out-bedrock"},
@@ -195,7 +196,7 @@ def test_an_empty_json_config_yields_the_defaults():
             "output_guardrail": {
                 "enable_output_guardrail": True,
                 "output_guardrail_type": 1,
-                "output_guardrail_chunk_interval": 10,
+                "output_guardrail_chunk_interval": 40,
                 "output_guardrail_threshold": 0,
                 "output_guardrail_provider": "",
                 "output_guardrail_aws_bedrock": {},
@@ -390,9 +391,9 @@ def test_the_renamed_fields_are_read_from_their_new_name():
 
 
 @pytest.mark.parametrize(
-    ("chars", "pieces"), [(100, 25), (40, 10), (41, 11), (1, 1), (0, 1)]
+    ("chars", "interval"), [(100, 100), (41, 41), (1, 1), (0, 40), (-5, 40)]
 )
-def test_the_check_interval_in_characters_becomes_stream_pieces(chars, pieces):
+def test_the_check_interval_in_characters_is_kept_or_defaults(chars, interval):
     response = _typed_response(
         outputGuardrail=searcher_pb2.OutputGuardrail(chunkIntervalChars=chars)
     )
@@ -400,7 +401,17 @@ def test_the_check_interval_in_characters_becomes_stream_pieces(chars, pieces):
     configuration = _configuration_of(response)
 
     output_guardrail = configuration["guardrails_configuration"]["output_guardrail"]
-    assert output_guardrail["output_guardrail_chunk_interval"] == pieces
+    assert output_guardrail["output_guardrail_chunk_interval"] == interval
+
+
+@pytest.mark.parametrize(("pieces", "interval"), [(10, 40), (25, 100), (0, 40)])
+def test_the_json_config_interval_in_pieces_becomes_characters(pieces, interval):
+    configuration = _configuration_of(
+        _response({"output_guardrail_chunk_interval": pieces})
+    )
+
+    output_guardrail = configuration["guardrails_configuration"]["output_guardrail"]
+    assert output_guardrail["output_guardrail_chunk_interval"] == interval
 
 
 @pytest.mark.parametrize(

@@ -252,9 +252,13 @@ def test_tenant_options_reach_the_stream():
     )
 
     assert options["output_guardrail_type"] == 3
-    assert options["chunk_interval"] == 5
+    assert options["chunk_interval_chars"] == 5
     assert options["scope_gate_prefix_chars"] == 100
     assert options["scope_gate_redirect_message"] == "Altro tema."
+    default = entrypoint.output_guardrail_options(
+        {"output_guardrail": {"enable_output_guardrail": True}}, search_text="d", deps=_deps()
+    )
+    assert default["chunk_interval_chars"] == 40
     assert entrypoint.output_guardrail_options(None, search_text="d", deps=_deps()) == {}
     assert (
         entrypoint.output_guardrail_options(

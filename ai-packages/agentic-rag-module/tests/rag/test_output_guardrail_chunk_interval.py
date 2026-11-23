@@ -15,13 +15,15 @@
 # along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #
 
-"""The output guardrail checks the streamed answer every N chunks.
+"""The output guardrail checks the streamed answer every N characters.
 
-Type 1 holds each batch of output_guardrail_chunk_interval chunks back until
-the answer so far passes the check, so a blocked batch never reaches the
+Type 1 holds each window of output_guardrail_chunk_interval characters back
+until the answer so far passes the check, so a blocked window never reaches the
 client. Type 2 streams every chunk right away and checks only the latest
-window. Both check the tail left over when the stream ends, and a verdict
-other than NONE ends the stream with CANCEL.
+window. A chunk that crosses the end of a window is cut there, so the checks
+fall on the same characters whatever the length of the chunks. Both check the
+tail left over when the stream ends, and a verdict other than NONE ends the
+stream with CANCEL.
 """
 
 import json
@@ -36,6 +38,22 @@ QUERY = "Qual è la copertura per i danni da grandine?"
 CANCEL = {"chunk": "Inappropriate content", "type": "CANCEL"}
 START = {"chunk": "", "type": "START"}
 END = {"chunk": "", "type": "END"}
+
+# 350 characters checked every 100: three windows and a tail of 50.
+ANSWER = "".join(chr(ord("a") + i % 26) for i in range(350))
+INTERVAL = 100
+CHECKS_SO_FAR = [
+    (ANSWER[:100], "chunk_interval"),
+    (ANSWER[:200], "chunk_interval"),
+    (ANSWER[:300], "chunk_interval"),
+    (ANSWER, "final_tail"),
+]
+CHECKS_OF_WINDOWS = [
+    (ANSWER[:100], "chunk_interval"),
+    (ANSWER[100:200], "chunk_interval"),
+    (ANSWER[200:300], "chunk_interval"),
+    (ANSWER[300:], "final_tail"),
+]
 
 
 def _chunk_event(text):
@@ -75,6 +93,61 @@ def _events(graph):
 
 def _checks(graph):
     return [call.args for call in graph._llm_output_guardrail.call_args_list]
+
+
+def _pieces(text, size):
+    return [text[i : i + size] for i in range(0, len(text), size)]
+
+
+def _streamed_text(events):
+    return "".join(event["chunk"] for event in events if event["type"] == "CHUNK")
+
+
+@pytest.mark.parametrize(
+    ("guardrail_type", "expected_checks"),
+    [(1, CHECKS_SO_FAR), (2, CHECKS_OF_WINDOWS)],
+)
+@pytest.mark.parametrize("piece_size", [1, 4, 37, 40, 350])
+def test_checks_follow_the_characters_not_the_chunks(
+    guardrail_type, expected_checks, piece_size
+):
+    graph = _graph(
+        guardrail_type,
+        _pieces(ANSWER, piece_size),
+        ["NONE"] * len(expected_checks),
+        interval=INTERVAL,
+    )
+
+    events = _events(graph)
+
+    assert _checks(graph) == expected_checks
+    assert _streamed_text(events) == ANSWER
+    assert events[-1] == END
+
+
+def test_batched_chunk_crossing_a_window_is_released_up_to_the_check():
+    graph = _graph(1, ["abc", "def"], ["NONE", "VIOLENCE"], interval=4)
+
+    events = _events(graph)
+
+    # "abcd" passes, "ef" is the blocked tail
+    assert events == [START, _chunk_event("abc"), _chunk_event("d"), CANCEL]
+    assert _checks(graph) == [("abcd", "chunk_interval"), ("abcdef", "final_tail")]
+
+
+def test_streamed_chunk_crossing_a_window_is_checked_at_the_window_end():
+    graph = _graph(2, ["abc", "def"], ["NONE", "NONE"], interval=4)
+
+    events = _events(graph)
+
+    assert events == [
+        START,
+        _chunk_event("abc"),
+        _chunk_event("d"),
+        _chunk_event("ef"),
+        END,
+    ]
+    assert _checks(graph) == [("abcd", "chunk_interval"), ("ef", "final_tail")]
 
 
 def test_batched_clean_answer_is_released_batch_by_batch():
@@ -167,7 +240,7 @@ def test_streamed_answer_ending_on_an_interval_has_no_tail_check():
 
 @pytest.mark.parametrize("guardrail_type", [1, 2])
 def test_only_llm_response_chunks_are_streamed(guardrail_type):
-    graph = _graph(guardrail_type, [], ["NONE"], interval=5)
+    graph = _graph(guardrail_type, [], ["NONE"], interval=10)
     graph.graph.stream.return_value = [
         (SimpleNamespace(content="router"), {"langgraph_node": "rag_router"}),
         (SimpleNamespace(content=""), {"langgraph_node": "llm_response"}),

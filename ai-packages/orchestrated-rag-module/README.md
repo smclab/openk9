@@ -127,10 +127,7 @@ RAG configuration: it turns on together the `[n]` markers, the `SOURCES`
 event and the quotes on the `DOCUMENT` events. With it off the answer has no
 marker and the `DOCUMENT` events are the documents the orchestrator declares
 it used, by source number in `used_sources`, with no `ordinal`. With it on an
-answer without markers falls back to `used_sources` too. One difference on the output guardrail: the answer streams in
-pieces of 40 characters rather than in the tokens of the provider, so the same
-`output_guardrail_chunk_interval` checks about ten times less often; lower it
-to keep the frequency.
+answer without markers falls back to `used_sources` too.
 
 Fields of `agentic-rag-module` this module ignores: `prompt` (use
 `orchestrator_prompt` and `discovery_prompt`), `reformulate`,

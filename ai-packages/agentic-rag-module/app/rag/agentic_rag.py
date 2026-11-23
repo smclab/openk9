@@ -316,6 +316,23 @@ def _with_images(prompt_value, images: List[tuple]) -> List[Any]:
     return messages[:-1] + [HumanMessage(content=content)]
 
 
+def _cut_at_windows(pieces: Iterator[str], size: int) -> Iterator[tuple]:
+    """Yield the pieces of the answer cut where each window of ``size`` characters
+    ends, every part with whether it closes a window.
+
+    The output guardrail checks the answer every ``size`` characters, whatever
+    the length of the pieces the provider streams."""
+    room = size
+    for piece in pieces:
+        while piece:
+            part, piece = piece[:room], piece[room:]
+            room -= len(part)
+            closes_window = room == 0
+            if closes_window:
+                room = size
+            yield part, closes_window
+
+
 class _AnswerChunks(BaseCallbackHandler):
     """Count the chunks of an answer that reached the client."""
 
@@ -553,6 +570,7 @@ class RagGraph:
         )
         self.output_guardrail = self.guardrails_configuration.get("output_guardrail")
         self.output_guardrail_type = self.output_guardrail.get("output_guardrail_type")
+        # in characters
         self.output_guardrail_chunk_interval = self.output_guardrail.get(
             "output_guardrail_chunk_interval"
         )
@@ -3071,7 +3089,10 @@ class RagGraph:
                 chunk_batch = []
 
                 try:
-                    for chunk_response in self._iter_answer_chunks(query):
+                    for chunk_response, closes_window in _cut_at_windows(
+                        self._iter_answer_chunks(query),
+                        self.output_guardrail_chunk_interval,
+                    ):
                         if start_chunk:
                             yield from self._stream_sources_map()
                             yield json.dumps({"chunk": "", "type": "START"})
@@ -3081,7 +3102,7 @@ class RagGraph:
 
                         chunk_batch.append({"chunk": chunk_response, "type": "CHUNK"})
 
-                        if len(chunk_batch) == self.output_guardrail_chunk_interval:
+                        if closes_window:
                             llm_output_guardrail = self._llm_output_guardrail(
                                 result_answer, "chunk_interval"
                             )
@@ -3133,12 +3154,12 @@ class RagGraph:
             ):
                 start_chunk = True
                 result_answer = ""
-                chunk_number = 0
 
                 try:
-                    for chunk_response in self._iter_answer_chunks(query):
-                        chunk_number += 1
-
+                    for chunk_response, closes_window in _cut_at_windows(
+                        self._iter_answer_chunks(query),
+                        self.output_guardrail_chunk_interval,
+                    ):
                         if start_chunk:
                             yield from self._stream_sources_map()
                             yield json.dumps({"chunk": "", "type": "START"})
@@ -3146,11 +3167,10 @@ class RagGraph:
 
                         result_answer += chunk_response
 
-                        if chunk_number == self.output_guardrail_chunk_interval:
+                        if closes_window:
                             llm_output_guardrail = self._llm_output_guardrail(
                                 result_answer, "chunk_interval"
                             )
-                            chunk_number = 0
                             result_answer = ""
 
                             if llm_output_guardrail != "NONE":
@@ -3176,7 +3196,7 @@ class RagGraph:
                         return
                     raise e
 
-                if chunk_number > 0:
+                if result_answer:
                     llm_output_guardrail = self._llm_output_guardrail(
                         result_answer, "final_tail"
                     )

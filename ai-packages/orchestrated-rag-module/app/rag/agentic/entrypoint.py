@@ -191,7 +191,7 @@ def output_guardrail_options(guardrails_configuration, *, search_text: str, deps
 
     return {
         "output_guardrail_type": output_config.get("output_guardrail_type", 1),
-        "chunk_interval": output_config.get("output_guardrail_chunk_interval") or 10,
+        "chunk_interval_chars": output_config.get("output_guardrail_chunk_interval") or 40,
         "output_check": output_check,
         "scope_check": scope_check,
         "scope_gate_prefix_chars": output_config.get("scope_gate_prefix_chars", 250),

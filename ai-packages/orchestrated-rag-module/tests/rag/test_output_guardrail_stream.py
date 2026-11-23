@@ -16,12 +16,16 @@
 #
 """The output guardrail on the stream of the answer, for the three types of agentic-rag-module.
 
-- type 1 holds the chunks back ``chunk_interval`` at a time and sends them only after the check;
-- type 2 sends the chunks as they come and checks the last window every ``chunk_interval``;
+- type 1 holds the chunks back ``chunk_interval_chars`` characters at a time and sends them only
+  after the check;
+- type 2 sends the chunks as they come and checks the last window every ``chunk_interval_chars``
+  characters;
 - type 3, the scope gate, holds the first characters back for a single check.
 
 A blocked answer ends with CANCEL: no END, and ``post_stream`` (title and save) is not called.
 The checks are stubs here: what is tested is which text is checked, and what leaves before.
+A chunk that crosses the end of a window is cut there, so the checks fall on the same characters
+whatever the length of the chunks.
 """
 
 import asyncio
@@ -38,10 +42,40 @@ from app.rag.agentic.streaming import (
 
 #: Five pieces of CHUNK_SIZE: enough to tell "held back" from "already sent".
 MESSAGE = "".join(str(i) * CHUNK_SIZE for i in range(5))
-CHUNK_INTERVAL = 3
+CHUNK_INTERVAL_CHARS = CHUNK_SIZE * 3
+
+# 350 characters checked every 100: three windows and a tail of 50.
+ANSWER = "".join(chr(ord("a") + i % 26) for i in range(350))
+INTERVAL = 100
+CHECKS_SO_FAR = [
+    (ANSWER[:100], "chunk_interval"),
+    (ANSWER[:200], "chunk_interval"),
+    (ANSWER[:300], "chunk_interval"),
+    (ANSWER, "final_tail"),
+]
+CHECKS_OF_WINDOWS = [
+    (ANSWER[:100], "chunk_interval"),
+    (ANSWER[100:200], "chunk_interval"),
+    (ANSWER[200:300], "chunk_interval"),
+    (ANSWER[300:], "final_tail"),
+]
 
 
-def _stream(*, guardrail_type, outcome="NONE", scope="VALID", prefix_chars=250, message=MESSAGE):
+async def _deltas(pieces):
+    for piece in pieces:
+        yield piece
+
+
+def _stream(
+    *,
+    guardrail_type,
+    outcome="NONE",
+    scope="VALID",
+    prefix_chars=250,
+    message=MESSAGE,
+    pieces=None,
+    interval=CHUNK_INTERVAL_CHARS,
+):
     checks, posted = [], []
 
     async def output_check(answer, stage):
@@ -60,11 +94,11 @@ def _stream(*, guardrail_type, outcome="NONE", scope="VALID", prefix_chars=250, 
         return [
             json.loads(event)
             async for event in stream_answer(
-                deltas=deltas_from_message(message),
+                deltas=deltas_from_message(message) if pieces is None else _deltas(pieces),
                 rag_type="CHAT_RAG",
                 post_stream=post_stream,
                 output_guardrail_type=guardrail_type,
-                chunk_interval=CHUNK_INTERVAL,
+                chunk_interval_chars=interval,
                 output_check=output_check,
                 scope_check=scope_check,
                 scope_gate_prefix_chars=prefix_chars,
@@ -141,9 +175,48 @@ def test_type_2_checks_windows_of_text():
 def test_type_2_sends_the_text_before_the_check_that_blocks_it():
     events, _, posted = _stream(guardrail_type=2, outcome="HATE")
 
-    assert _types(events).count("CHUNK") == CHUNK_INTERVAL - 1
+    # the third piece of CHUNK_SIZE closes the window, and is checked before it leaves
+    assert _types(events).count("CHUNK") == 2
     assert _types(events)[-1] == "CANCEL"
     assert posted == []
+
+
+# --------------------------------------------------------------------------- #
+# Characters, not chunks                                                       #
+# --------------------------------------------------------------------------- #
+@pytest.mark.parametrize(
+    ("guardrail_type", "expected_checks"),
+    [(1, CHECKS_SO_FAR), (2, CHECKS_OF_WINDOWS)],
+)
+@pytest.mark.parametrize("piece_size", [1, 4, 37, 40, 350])
+def test_checks_follow_the_characters_not_the_chunks(guardrail_type, expected_checks, piece_size):
+    pieces = [ANSWER[i : i + piece_size] for i in range(0, len(ANSWER), piece_size)]
+
+    events, checks, posted = _stream(guardrail_type=guardrail_type, pieces=pieces, interval=INTERVAL)
+
+    assert checks == expected_checks
+    assert _text(events) == ANSWER
+    assert _types(events)[-1] == "END"
+    assert posted == [True]
+
+
+def test_type_1_chunk_crossing_a_window_is_sent_up_to_the_check():
+    events, checks, _ = _stream(guardrail_type=1, pieces=["abc", "def"], interval=4, outcome="HATE")
+
+    assert checks == [("abcd", "chunk_interval")]
+    assert "CHUNK" not in _types(events)
+
+    events, checks, _ = _stream(guardrail_type=1, pieces=["abc", "def"], interval=4)
+
+    assert [e["chunk"] for e in events if e["type"] == "CHUNK"] == ["abc", "d", "ef"]
+    assert checks == [("abcd", "chunk_interval"), ("abcdef", "final_tail")]
+
+
+def test_type_2_chunk_crossing_a_window_is_checked_at_the_window_end():
+    events, checks, _ = _stream(guardrail_type=2, pieces=["abc", "def"], interval=4)
+
+    assert [e["chunk"] for e in events if e["type"] == "CHUNK"] == ["abc", "d", "ef"]
+    assert checks == [("abcd", "chunk_interval"), ("ef", "final_tail")]
 
 
 # --------------------------------------------------------------------------- #

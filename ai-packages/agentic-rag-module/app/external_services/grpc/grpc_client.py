@@ -109,16 +109,21 @@ def query_parser(
     )
 
 
-# The guardrails count the answer in stream pieces of about four characters,
-# while the RAG configuration gives the interval between two checks in characters.
-CHARS_PER_STREAM_CHUNK = 4
+# Characters of answer between two checks of the output guardrail, when the RAG
+# configuration gives none.
+DEFAULT_CHUNK_INTERVAL_CHARS = 40
+# The jsonConfig gives the interval in stream pieces, counted as four characters
+# each, as the migration to the typed sections does.
+LEGACY_CHARS_PER_CHUNK = 4
 
 GUARDRAIL_PROVIDER_BLOCKS = ("aws_bedrock", "google_model_armor", "openai_moderation")
 
 
-def _chunk_interval(chunk_interval_chars):
-    """Stream pieces between two checks of the output guardrail, at least one."""
-    return max(1, -(-chunk_interval_chars // CHARS_PER_STREAM_CHUNK))
+def _chunk_interval_chars(chunk_interval_chars):
+    """Characters between two checks of the output guardrail, the default when not positive."""
+    if chunk_interval_chars > 0:
+        return chunk_interval_chars
+    return DEFAULT_CHUNK_INTERVAL_CHARS
 
 
 def _optional(message, field):
@@ -350,7 +355,7 @@ def get_rag_configuration(grpc_host, tenant_id, rag_type):
             output_guardrail = {
                 "enable_output_guardrail": section.enabled,
                 "output_guardrail_type": section.mode,
-                "output_guardrail_chunk_interval": _chunk_interval(
+                "output_guardrail_chunk_interval": _chunk_interval_chars(
                     section.chunkIntervalChars
                 ),
                 "output_guardrail_threshold": section.threshold,
@@ -365,8 +370,9 @@ def get_rag_configuration(grpc_host, tenant_id, rag_type):
                     "enable_output_guardrail", True
                 ),
                 "output_guardrail_type": json_config.get("output_guardrail_type", 1),
-                "output_guardrail_chunk_interval": json_config.get(
-                    "output_guardrail_chunk_interval", 10
+                "output_guardrail_chunk_interval": _chunk_interval_chars(
+                    json_config.get("output_guardrail_chunk_interval", 10)
+                    * LEGACY_CHARS_PER_CHUNK
                 ),
                 "output_guardrail_threshold": json_config.get(
                     "output_guardrail_threshold", 0
