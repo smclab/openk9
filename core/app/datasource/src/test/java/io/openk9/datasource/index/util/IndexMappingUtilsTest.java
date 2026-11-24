@@ -104,12 +104,14 @@ public class IndexMappingUtilsTest {
 		indexAnalyzer = analyzerService.create(AnalyzerDTO.builder()
 			.name("imutest_index_analyzer")
 			.type("custom")
+			.jsonConfig("{\"type\":\"custom\"}")
 			.build()
 		).await().indefinitely();
 
 		searchAnalyzer = analyzerService.create(AnalyzerWithListsDTO.builder()
 			.name("imutest_search_analyzer")
 			.type("custom")
+			.jsonConfig("{\"type\":\"custom\"}")
 			.tokenizerId(tokenizer.getId())
 			.tokenFilterIds(Set.of(tokenFilter.getId()))
 			.charFilterIds(Set.of(charFilter.getId()))

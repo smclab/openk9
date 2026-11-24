@@ -87,6 +87,7 @@ public class DocTypeServiceTest {
 		var analyzer = analyzerService.create(AnalyzerDTO.builder()
 				.name("DocTypeServiceTest analyzer")
 				.type("custom")
+				.jsonConfig("{\"type\":\"custom\"}")
 				.build())
 			.await().indefinitely();
 
@@ -141,6 +142,7 @@ public class DocTypeServiceTest {
 		var searchAnalyzer = analyzerService.create(AnalyzerDTO.builder()
 				.name("SearchAnalyzerTest search_analyzer")
 				.type("custom")
+				.jsonConfig("{\"type\":\"custom\"}")
 				.build())
 			.await().indefinitely();
 

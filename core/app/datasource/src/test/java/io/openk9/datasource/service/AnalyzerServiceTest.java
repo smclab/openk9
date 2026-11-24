@@ -124,6 +124,7 @@ public class AnalyzerServiceTest {
 				.tokenizerId(tokenizer1.getId())
 				.name(ANALYZER_SERVICE_CREATE_WITH_LIST)
 				.type(CUSTOM)
+				.jsonConfig("{\"type\":\"custom\"}")
 				.build()
 		).await().indefinitely();
 
@@ -158,6 +159,7 @@ public class AnalyzerServiceTest {
 				.tokenFilterIds(Set.of(tokenFilter1.getId()))
 				.name(ANALYZER_SERVICE_CREATE_WITH_LIST)
 				.type(CUSTOM)
+				.jsonConfig("{\"type\":\"custom\"}")
 				.build()
 		).await().indefinitely();
 
@@ -190,6 +192,7 @@ public class AnalyzerServiceTest {
 				.name(ANALYZER_SERVICE_CREATE_WITH_LIST)
 				.charFilterIds(Set.of(charFilter1.getId()))
 				.type(CUSTOM)
+				.jsonConfig("{\"type\":\"custom\"}")
 				.build()
 		).await().indefinitely();
 

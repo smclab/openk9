@@ -46,6 +46,8 @@ import io.openk9.datasource.service.util.Tuple2;
 
 import io.smallrye.mutiny.Uni;
 import io.smallrye.mutiny.groups.UniJoin;
+import io.vertx.core.json.DecodeException;
+import io.vertx.core.json.JsonObject;
 import org.hibernate.reactive.mutiny.Mutiny;
 import org.jboss.logging.Logger;
 
@@ -148,6 +150,11 @@ public class AnalyzerService extends BaseK9EntityService<Analyzer, AnalyzerDTO> 
 	}
 
 	public Uni<Analyzer> create(AnalyzerDTO analyzerDTO) {
+		if (!declaresType(analyzerDTO.getType(), analyzerDTO.getJsonConfig())) {
+			return Uni.createFrom().failure(InvalidAnalyzerConfigurationException
+				.typeNotInJsonConfig(analyzerDTO.getName(), analyzerDTO.getType()));
+		}
+
 		if (analyzerDTO instanceof AnalyzerWithListsDTO analyzerWithListsDTO) {
 			if (!isCustom(analyzerWithListsDTO.getType()) && hasParts(analyzerWithListsDTO)) {
 				return Uni.createFrom().failure(new InvalidAnalyzerConfigurationException(
@@ -326,7 +333,17 @@ public class AnalyzerService extends BaseK9EntityService<Analyzer, AnalyzerDTO> 
 							.flatMap(analyzer -> {
 								var newStateAnalyzer = mapper.patch(analyzer, analyzerWithListsDTO);
 
-								// the type may be left out of a patch: check the one it leads to
+								// type and jsonConfig may be left out of a patch: check the
+								// ones it leads to
+								if (!declaresType(
+									newStateAnalyzer.getType(), newStateAnalyzer.getJsonConfig())) {
+
+									return Uni.createFrom().<Analyzer>failure(
+										InvalidAnalyzerConfigurationException.typeNotInJsonConfig(
+											newStateAnalyzer.getName(),
+											newStateAnalyzer.getType()));
+								}
+
 								boolean custom = isCustom(newStateAnalyzer.getType());
 
 								if (!custom && hasParts(analyzerWithListsDTO)) {
@@ -397,6 +414,7 @@ public class AnalyzerService extends BaseK9EntityService<Analyzer, AnalyzerDTO> 
 
 		return sessionFactory.withTransaction((s, transaction) ->
 			super.patch(s, analyzerId, analyzerDTO)
+				.invoke(AnalyzerService::requireTypeInJsonConfig)
 				.call(analyzer -> dropPartsUnlessCustom(s, analyzer)));
 	}
 
@@ -494,6 +512,11 @@ public class AnalyzerService extends BaseK9EntityService<Analyzer, AnalyzerDTO> 
 
 	public Uni<Analyzer> update(long analyzerId, AnalyzerDTO analyzerDTO) {
 
+		if (!declaresType(analyzerDTO.getType(), analyzerDTO.getJsonConfig())) {
+			return Uni.createFrom().failure(InvalidAnalyzerConfigurationException
+				.typeNotInJsonConfig(analyzerDTO.getName(), analyzerDTO.getType()));
+		}
+
 		if (analyzerDTO instanceof AnalyzerWithListsDTO analyzerWithListsDTO) {
 			if (!isCustom(analyzerWithListsDTO.getType()) && hasParts(analyzerWithListsDTO)) {
 				return Uni.createFrom().failure(new InvalidAnalyzerConfigurationException(
@@ -564,6 +587,30 @@ public class AnalyzerService extends BaseK9EntityService<Analyzer, AnalyzerDTO> 
 				.call(analyzer -> dropPartsUnlessCustom(s, analyzer)));
 	}
 
+	/**
+	 * Tells whether a jsonConfig declares the type of its analyzer. OpenSearch
+	 * takes the type of an analyzer from its jsonConfig, never from the type
+	 * of the entity: without one, it reads the analyzer as custom when it has a
+	 * tokenizer, and refuses to create the index otherwise.
+	 *
+	 * @param type       the analyzer type
+	 * @param jsonConfig the analyzer jsonConfig
+	 * @return {@code true} when the jsonConfig is a JSON object whose
+	 * {@code type} is the analyzer type
+	 */
+	public static boolean declaresType(String type, String jsonConfig) {
+		if (type == null || jsonConfig == null) {
+			return false;
+		}
+
+		try {
+			return type.equals(new JsonObject(jsonConfig).getValue("type"));
+		}
+		catch (DecodeException e) {
+			return false;
+		}
+	}
+
 	private static boolean hasParts(AnalyzerWithListsDTO analyzerWithListsDTO) {
 		var charFilterIds = analyzerWithListsDTO.getCharFilterIds();
 		var tokenFilterIds = analyzerWithListsDTO.getTokenFilterIds();
@@ -579,6 +626,13 @@ public class AnalyzerService extends BaseK9EntityService<Analyzer, AnalyzerDTO> 
 	 */
 	private static boolean isCustom(String type) {
 		return CUSTOM.equals(type);
+	}
+
+	private static void requireTypeInJsonConfig(Analyzer analyzer) {
+		if (!declaresType(analyzer.getType(), analyzer.getJsonConfig())) {
+			throw InvalidAnalyzerConfigurationException.typeNotInJsonConfig(
+				analyzer.getName(), analyzer.getType());
+		}
 	}
 
 	private static void requireCustom(Analyzer analyzer) {
