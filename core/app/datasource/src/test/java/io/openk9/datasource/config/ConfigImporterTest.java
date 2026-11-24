@@ -220,6 +220,8 @@ public class ConfigImporterTest {
 		ENTITY_NAME_PREFIX + "standard-analyzer";
 	private static final String STANDARD_ANALYZER_CHAR_FILTER_NAME =
 		ENTITY_NAME_PREFIX + "standard-analyzer-char-filter";
+	private static final String OTHER_TYPE_ANALYZER_NAME =
+		ENTITY_NAME_PREFIX + "other-type-analyzer";
 
 	@Inject
 	ConfigExporter configExporter;
@@ -1730,6 +1732,42 @@ public class ConfigImporterTest {
 	}
 
 	@Test
+	void an_analyzer_whose_json_config_declares_another_type_is_blocked() {
+		// OpenSearch takes the type of an analyzer from its jsonConfig: written as
+		// standard with a custom jsonConfig, the analyzer would lose its parts and
+		// OpenSearch would refuse it as a custom analyzer without a tokenizer.
+
+		// 1. A custom analyzer with a tokenizer, a char filter and a token filter
+		Long analyzerId = seedCustomAnalyzerWithParts(OTHER_TYPE_ANALYZER_NAME);
+
+		// 2. Overwrite from a package where only the type is standard
+		ConfigPackage pkg = new ConfigPackage(
+			ConfigPackage.CURRENT_SCHEMA_VERSION, null,
+			List.of(analyzerNode(
+				"ANALYZER-OTHER-TYPE", OTHER_TYPE_ANALYZER_NAME, "standard",
+				"{\"type\":\"custom\"}", new LinkedHashMap<>())));
+
+		ImportReport report = configImporter
+			.importConfig(TENANT_ID, pkg, ImportMode.OVERWRITE, false)
+			.await().indefinitely();
+
+		// 3. The import is blocked, and the analyzer keeps type and parts
+		assertFalse(report.applied());
+		assertTrue(
+			report.blockingErrors().stream().anyMatch(error ->
+				error.contains(OTHER_TYPE_ANALYZER_NAME) && error.contains("jsonConfig")),
+			"the jsonConfig must be reported: " + report.blockingErrors());
+		Analyzer analyzer = loadAnalyzerWithParts(analyzerId);
+		assertEquals("custom", analyzer.getType());
+		assertNotNull(analyzer.getTokenizer());
+		assertFalse(analyzer.getCharFilters().isEmpty());
+		assertFalse(analyzer.getTokenFilters().isEmpty());
+
+		// 4. Clean up the analyzer and its parts
+		removeAnalyzerWithParts(OTHER_TYPE_ANALYZER_NAME);
+	}
+
+	@Test
 	void create_without_a_required_reference_is_blocked() {
 		// A new autocomplete whose fields are not in the package: written, it would
 		// break the non-empty constraint on fields, so the plan is rejected before
@@ -2589,12 +2627,20 @@ public class ConfigImporterTest {
 	private static ConfigEntity analyzerNode(
 		String ref, String name, String type, Map<String, List<String>> references) {
 
+		return analyzerNode(
+			ref, name, type, "{\"type\":\"" + type + "\"}", references);
+	}
+
+	private static ConfigEntity analyzerNode(
+		String ref, String name, String type, String jsonConfig,
+		Map<String, List<String>> references) {
+
 		return new ConfigEntity(
 			ref, ConfigEntityType.ANALYZER, name,
 			AnalyzerDTO.builder()
 				.name(name)
 				.type(type)
-				.jsonConfig("{\"type\":\"" + type + "\"}")
+				.jsonConfig(jsonConfig)
 				.build(),
 			references, null);
 	}
@@ -2637,6 +2683,7 @@ public class ConfigImporterTest {
 		return analyzerService.create(AnalyzerWithListsDTO.builder()
 			.name(analyzerName)
 			.type("custom")
+			.jsonConfig("{\"type\":\"custom\"}")
 			.charFilterIds(Set.of(charFilterId))
 			.tokenFilterIds(Set.of(tokenFilterId))
 			.tokenizerId(tokenizerId)

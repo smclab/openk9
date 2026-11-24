@@ -60,10 +60,14 @@ public class AnalyzerGraphqlTest {
 	private static final String FIELD = "field";
 	private static final String FIELD_VALIDATORS = "fieldValidators";
 	private static final String ID = "id";
+	private static final String JSON_CONFIG = "jsonConfig";
 	private static final String LEFT = "left";
 	private static final String MESSAGE = "message";
 	private static final String NAME = "name";
 	private static final String ONLY_CUSTOM = "only a custom analyzer";
+	private static final String STANDARD_JSON_CONFIG = "{\"type\":\"standard\"}";
+	private static final String CUSTOM_JSON_CONFIG = "{\"type\":\"custom\"}";
+	private static final String TYPE_NOT_IN_JSON_CONFIG = "its jsonConfig must declare";
 	private static final String STANDARD = "standard";
 	private static final String TOKEN_FILTER_ID = "tokenFilterId";
 	private static final String TOKEN_FILTER_IDS = "tokenFilterIds";
@@ -94,6 +98,7 @@ public class AnalyzerGraphqlTest {
 		analyzerId = analyzerService.create(AnalyzerDTO.builder()
 			.name(ANALYZER)
 			.type(STANDARD)
+			.jsonConfig(STANDARD_JSON_CONFIG)
 			.build()
 		).await().indefinitely().getId();
 	}
@@ -117,6 +122,7 @@ public class AnalyzerGraphqlTest {
 							inputObject(
 								prop(NAME, NEW_ANALYZER),
 								prop(TYPE, STANDARD),
+								prop(JSON_CONFIG, STANDARD_JSON_CONFIG),
 								prop(TOKEN_FILTER_IDS, List.of(tokenFilterId))
 							)
 						)
@@ -135,6 +141,41 @@ public class AnalyzerGraphqlTest {
 		assertTrue(result.getJsonArray(FIELD_VALIDATORS).stream()
 			.map(validator -> validator.asJsonObject().getString(MESSAGE))
 			.anyMatch(message -> message.contains(ONLY_CUSTOM)));
+	}
+
+	@Test
+	void should_explain_why_analyzer_with_other_type_in_json_config_is_refused()
+		throws Exception {
+
+		// OpenSearch would read the analyzer as custom
+		var mutation = document(
+			operation(
+				OperationType.MUTATION,
+				field(
+					ANALYZER_WITH_LISTS,
+					args(
+						arg(
+							ANALYZER_WITH_LISTS_DTO,
+							inputObject(
+								prop(NAME, NEW_ANALYZER),
+								prop(TYPE, STANDARD),
+								prop(JSON_CONFIG, CUSTOM_JSON_CONFIG)
+							)
+						)
+					),
+					field(ENTITY, field(ID)),
+					field(FIELD_VALIDATORS, field(FIELD), field(MESSAGE))
+				)
+			)
+		);
+
+		var response = graphQLClient.executeSync(mutation);
+
+		var result = response.getData().getJsonObject(ANALYZER_WITH_LISTS);
+		assertTrue(result.isNull(ENTITY));
+		assertTrue(result.getJsonArray(FIELD_VALIDATORS).stream()
+			.map(validator -> validator.asJsonObject().getString(MESSAGE))
+			.anyMatch(message -> message.contains(TYPE_NOT_IN_JSON_CONFIG)));
 	}
 
 	@Test

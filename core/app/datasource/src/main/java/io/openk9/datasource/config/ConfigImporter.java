@@ -58,6 +58,7 @@ import io.openk9.datasource.config.model.representation.AclMappingRepresentation
 import io.openk9.datasource.config.model.representation.EnrichPipelineItemRepresentation;
 import io.openk9.datasource.model.AclMapping;
 import io.openk9.datasource.model.Analyzer;
+import io.openk9.datasource.model.Analyzer_;
 import io.openk9.datasource.model.Bucket;
 import io.openk9.datasource.model.DocTypeField;
 import io.openk9.datasource.model.EmbeddingModel;
@@ -72,6 +73,7 @@ import io.openk9.datasource.model.TenantBinding;
 import io.openk9.datasource.model.dto.base.AnalyzerDTO;
 import io.openk9.datasource.model.util.K9Entity;
 import io.openk9.datasource.service.AnalyzerService;
+import io.openk9.datasource.service.exception.InvalidAnalyzerConfigurationException;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -109,7 +111,7 @@ public class ConfigImporter {
 	private static final Logger log = Logger.getLogger(ConfigImporter.class);
 
 	private static final List<String> ANALYZER_PARTS =
-		List.of("tokenizer", "charFilters", "tokenFilters");
+		List.of(Analyzer_.TOKENIZER, Analyzer_.CHAR_FILTERS, Analyzer_.TOKEN_FILTERS);
 
 	private final Mutiny.SessionFactory sessionFactory;
 	private final ConfigMatcher matcher;
@@ -169,6 +171,7 @@ public class ConfigImporter {
 						List<SecretToReenter> secrets = secretsToReenter(pkg, plan);
 						List<String> blockingErrors =
 							new ArrayList<>(blockingErrors(pkg, plan));
+						blockingErrors.addAll(analyzerTypeErrors(pkg, plan));
 						blockingErrors.addAll(findings.errors());
 						List<String> warnings = new ArrayList<>(findings.warnings());
 						warnings.addAll(droppedAnalyzerParts(pkg, plan));
@@ -865,6 +868,34 @@ public class ConfigImporter {
 						entity.getRef(), entity.getKey(), relationship, handles));
 				}
 			}
+		}
+		return errors;
+	}
+
+	/**
+	 * One error per analyzer the import would write with a jsonConfig that does
+	 * not declare its type: OpenSearch takes the type of an analyzer from its
+	 * jsonConfig, so the two must agree.
+	 */
+	private static List<String> analyzerTypeErrors(ConfigPackage pkg, ImportPlan plan) {
+		Map<String, PlannedAction> byRef = plan.byRef();
+
+		List<String> errors = new ArrayList<>();
+		for (ConfigEntity entity : pkg.getEntities()) {
+			PlannedAction action = byRef.get(entity.getRef());
+			if (action == null
+				|| action.action() == PlannedAction.Action.SKIP
+				|| !(entity.getAttributes() instanceof AnalyzerDTO analyzer)
+				|| AnalyzerService.declaresType(analyzer.getType(), analyzer.getJsonConfig())) {
+
+				continue;
+			}
+			errors.add(String.format(
+				"%s (%s): %s",
+				entity.getRef(), entity.getKey(),
+				InvalidAnalyzerConfigurationException
+					.typeNotInJsonConfig(analyzer.getName(), analyzer.getType())
+					.getMessage()));
 		}
 		return errors;
 	}

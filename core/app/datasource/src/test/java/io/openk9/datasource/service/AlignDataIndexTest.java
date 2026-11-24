@@ -125,6 +125,7 @@ public class AlignDataIndexTest {
 		analyzer = analyzerService.create(AnalyzerWithListsDTO.builder()
 			.name(ANALYZER_NAME)
 			.type("custom")
+			.jsonConfig("{\"type\":\"custom\"}")
 			.tokenizerId(tokenizer.getId())
 			.tokenFilterIds(Set.of(tokenFilter.getId()))
 			.build()
