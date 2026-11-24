@@ -312,6 +312,7 @@ public class UnboundAnalyzerTest {
 		AnalyzerDTO dto = AnalyzerDTO.builder()
 			.name(ANALYZER_ONE_NAME)
 			.type(CUSTOM)
+			.jsonConfig("{\"type\":\"custom\"}")
 			.build();
 
 		sessionFactory.withTransaction(
@@ -326,6 +327,7 @@ public class UnboundAnalyzerTest {
 		AnalyzerDTO dto = AnalyzerDTO.builder()
 			.name(ANALYZER_TWO_NAME)
 			.type(CUSTOM)
+			.jsonConfig("{\"type\":\"custom\"}")
 			.build();
 
 		sessionFactory.withTransaction(
@@ -340,6 +342,7 @@ public class UnboundAnalyzerTest {
 		AnalyzerDTO dto = AnalyzerDTO.builder()
 			.name(ANALYZER_UNBOUND_NAME)
 			.type(CUSTOM)
+			.jsonConfig("{\"type\":\"custom\"}")
 			.build();
 
 		sessionFactory.withTransaction(
@@ -354,6 +357,7 @@ public class UnboundAnalyzerTest {
 		AnalyzerDTO dto = AnalyzerDTO.builder()
 			.name(ANALYZER_STANDARD_NAME)
 			.type(STANDARD)
+			.jsonConfig("{\"type\":\"standard\"}")
 			.build();
 
 		sessionFactory.withTransaction(

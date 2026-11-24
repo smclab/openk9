@@ -86,6 +86,7 @@ public class DocTypeServiceTest {
 		var analyzer = analyzerService.create(AnalyzerDTO.builder()
 				.name("DocTypeServiceTest analyzer")
 				.type("custom")
+				.jsonConfig("{\"type\":\"custom\"}")
 				.build())
 			.await().indefinitely();
 

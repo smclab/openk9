@@ -19,6 +19,7 @@ package io.openk9.datasource.service;
 
 import java.util.Set;
 import jakarta.inject.Inject;
+import jakarta.persistence.NoResultException;
 
 import io.openk9.datasource.model.Analyzer;
 import io.openk9.datasource.model.dto.base.AnalyzerDTO;
@@ -35,11 +36,14 @@ import org.junit.jupiter.api.MethodOrderer;
 import org.junit.jupiter.api.Order;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestMethodOrder;
+import org.junit.jupiter.api.function.Executable;
 
 /**
  * Only a custom analyzer can have a tokenizer, char filters and token
  * filters: every write path must refuse them on any other type, and must
- * drop them when an analyzer stops being custom.
+ * drop them when an analyzer stops being custom. Every write path must also
+ * refuse a jsonConfig that does not declare the type of the analyzer, since
+ * OpenSearch takes the type from there.
  */
 @QuarkusTest
 @TestMethodOrder(MethodOrderer.OrderAnnotation.class)
@@ -53,20 +57,30 @@ public class AnalyzerCustomTypeTest {
 	private static final String ADD_TOKEN_FILTER = PREFIX + "add token filter";
 	private static final String BIND_TOKENIZER = PREFIX + "bind tokenizer";
 	private static final String CREATE_EMPTY_LISTS = PREFIX + "create empty lists";
+	private static final String CREATE_OTHER_TYPE = PREFIX + "create other type";
 	private static final String CREATE_WITH_CHAR_FILTERS = PREFIX + "create char filters";
 	private static final String CREATE_WITH_TOKEN_FILTERS = PREFIX + "create token filters";
 	private static final String CREATE_WITH_TOKENIZER = PREFIX + "create tokenizer";
+	private static final String CREATE_WITHOUT_TYPE = PREFIX + "create without type";
 	private static final String PATCH = PREFIX + "patch";
 	private static final String PATCH_KEEPS_TYPE = PREFIX + "patch keeps type";
+	private static final String PATCH_KEEPS_JSON_CONFIG = PREFIX + "patch keeps json config";
 	private static final String PATCH_WITH_LISTS = PREFIX + "patch with lists";
+	private static final String PATCH_WITH_LISTS_KEEPS_JSON_CONFIG =
+		PREFIX + "patch with lists keeps json config";
+	private static final String PATCH_TO_CUSTOM_WITH_PARTS = PREFIX + "patch to custom with parts";
 	private static final String TO_CUSTOM = PREFIX + "to custom";
+	private static final String TO_CUSTOM_WITH_PARTS = PREFIX + "to custom with parts";
 	private static final String UPDATE = PREFIX + "update";
+	private static final String UPDATE_OTHER_TYPE = PREFIX + "update other type";
 	private static final String UPDATE_REJECTED = PREFIX + "update rejected";
 	private static final String UPDATE_WITH_LISTS = PREFIX + "update with lists";
 	private static final String CUSTOM = "custom";
 	private static final String STANDARD = "standard";
 	private static final String FILTER_TYPE = "lowercase";
 	private static final String JSON_CONFIG = "{}";
+	private static final String PARTS_REFUSED = "only a custom analyzer";
+	private static final String TYPE_REFUSED = "its jsonConfig must declare";
 	private static final String PUBLIC = "public";
 
 	@Inject
@@ -111,12 +125,11 @@ public class AnalyzerCustomTypeTest {
 		var dto = AnalyzerWithListsDTO.builder()
 			.name(CREATE_WITH_CHAR_FILTERS)
 			.type(STANDARD)
+			.jsonConfig(jsonConfig(STANDARD))
 			.charFilterIds(Set.of(charFilterId()))
 			.build();
 
-		Assertions.assertThrows(
-			InvalidAnalyzerConfigurationException.class,
-			() -> analyzerService.create(dto).await().indefinitely());
+		assertRefused(PARTS_REFUSED, () -> analyzerService.create(dto).await().indefinitely());
 	}
 
 	@Test
@@ -125,12 +138,11 @@ public class AnalyzerCustomTypeTest {
 		var dto = AnalyzerWithListsDTO.builder()
 			.name(CREATE_WITH_TOKEN_FILTERS)
 			.type(STANDARD)
+			.jsonConfig(jsonConfig(STANDARD))
 			.tokenFilterIds(Set.of(tokenFilterId()))
 			.build();
 
-		Assertions.assertThrows(
-			InvalidAnalyzerConfigurationException.class,
-			() -> analyzerService.create(dto).await().indefinitely());
+		assertRefused(PARTS_REFUSED, () -> analyzerService.create(dto).await().indefinitely());
 	}
 
 	@Test
@@ -139,12 +151,11 @@ public class AnalyzerCustomTypeTest {
 		var dto = AnalyzerWithListsDTO.builder()
 			.name(CREATE_WITH_TOKENIZER)
 			.type(STANDARD)
+			.jsonConfig(jsonConfig(STANDARD))
 			.tokenizerId(tokenizerId())
 			.build();
 
-		Assertions.assertThrows(
-			InvalidAnalyzerConfigurationException.class,
-			() -> analyzerService.create(dto).await().indefinitely());
+		assertRefused(PARTS_REFUSED, () -> analyzerService.create(dto).await().indefinitely());
 	}
 
 	@Test
@@ -154,6 +165,7 @@ public class AnalyzerCustomTypeTest {
 		var created = analyzerService.create(AnalyzerWithListsDTO.builder()
 			.name(CREATE_EMPTY_LISTS)
 			.type(STANDARD)
+			.jsonConfig(jsonConfig(STANDARD))
 			.charFilterIds(Set.of())
 			.tokenFilterIds(Set.of())
 			.build()
@@ -172,19 +184,15 @@ public class AnalyzerCustomTypeTest {
 		var dto = AnalyzerWithListsDTO.builder()
 			.name(UPDATE_REJECTED)
 			.type(STANDARD)
+			.jsonConfig(jsonConfig(STANDARD))
 			.tokenFilterIds(Set.of(tokenFilterId()))
 			.build();
 
-		Assertions.assertThrows(
-			InvalidAnalyzerConfigurationException.class,
-			() -> analyzerService.update(analyzerId, dto).await().indefinitely());
+		assertRefused(
+			PARTS_REFUSED, () -> analyzerService.update(analyzerId, dto).await().indefinitely());
 
 		// nothing changed
-		var analyzer = load(analyzerId);
-		Assertions.assertEquals(CUSTOM, analyzer.getType());
-		Assertions.assertEquals(1, analyzer.getCharFilters().size());
-		Assertions.assertEquals(1, analyzer.getTokenFilters().size());
-		Assertions.assertNotNull(analyzer.getTokenizer());
+		assertCustomWithAllParts(load(analyzerId));
 	}
 
 	@Test
@@ -195,6 +203,7 @@ public class AnalyzerCustomTypeTest {
 		analyzerService.update(analyzerId, AnalyzerWithListsDTO.builder()
 			.name(UPDATE_WITH_LISTS)
 			.type(STANDARD)
+			.jsonConfig(jsonConfig(STANDARD))
 			.charFilterIds(Set.of())
 			.tokenFilterIds(Set.of())
 			.build()
@@ -212,6 +221,7 @@ public class AnalyzerCustomTypeTest {
 		analyzerService.patch(analyzerId, AnalyzerWithListsDTO.builder()
 			.name(PATCH_WITH_LISTS)
 			.type(STANDARD)
+			.jsonConfig(jsonConfig(STANDARD))
 			.build()
 		).await().indefinitely();
 
@@ -226,6 +236,7 @@ public class AnalyzerCustomTypeTest {
 		analyzerService.update(analyzerId, AnalyzerDTO.builder()
 			.name(UPDATE)
 			.type(STANDARD)
+			.jsonConfig(jsonConfig(STANDARD))
 			.build()
 		).await().indefinitely();
 
@@ -240,6 +251,7 @@ public class AnalyzerCustomTypeTest {
 		analyzerService.patch(analyzerId, AnalyzerDTO.builder()
 			.name(PATCH)
 			.type(STANDARD)
+			.jsonConfig(jsonConfig(STANDARD))
 			.build()
 		).await().indefinitely();
 
@@ -258,9 +270,8 @@ public class AnalyzerCustomTypeTest {
 			.tokenFilterIds(Set.of(tokenFilterId()))
 			.build();
 
-		Assertions.assertThrows(
-			InvalidAnalyzerConfigurationException.class,
-			() -> analyzerService.patch(analyzerId, dto).await().indefinitely());
+		assertRefused(
+			PARTS_REFUSED, () -> analyzerService.patch(analyzerId, dto).await().indefinitely());
 
 		assertNoParts(load(analyzerId));
 	}
@@ -274,6 +285,7 @@ public class AnalyzerCustomTypeTest {
 		analyzerService.update(analyzerId, AnalyzerDTO.builder()
 			.name(TO_CUSTOM)
 			.type(CUSTOM)
+			.jsonConfig(jsonConfig(CUSTOM))
 			.build()
 		).await().indefinitely();
 
@@ -293,8 +305,8 @@ public class AnalyzerCustomTypeTest {
 	void should_reject_adding_char_filter_to_non_custom_analyzer() {
 		var analyzerId = createStandard(ADD_CHAR_FILTER);
 
-		Assertions.assertThrows(
-			InvalidAnalyzerConfigurationException.class,
+		assertRefused(
+			PARTS_REFUSED,
 			() -> analyzerService.addCharFilterToAnalyzer(analyzerId, charFilterId())
 				.await().indefinitely());
 
@@ -306,8 +318,8 @@ public class AnalyzerCustomTypeTest {
 	void should_reject_adding_token_filter_to_non_custom_analyzer() {
 		var analyzerId = createStandard(ADD_TOKEN_FILTER);
 
-		Assertions.assertThrows(
-			InvalidAnalyzerConfigurationException.class,
+		assertRefused(
+			PARTS_REFUSED,
 			() -> analyzerService.addTokenFilterToAnalyzer(analyzerId, tokenFilterId())
 				.await().indefinitely());
 
@@ -319,8 +331,8 @@ public class AnalyzerCustomTypeTest {
 	void should_reject_binding_tokenizer_to_non_custom_analyzer() {
 		var analyzerId = createStandard(BIND_TOKENIZER);
 
-		Assertions.assertThrows(
-			InvalidAnalyzerConfigurationException.class,
+		assertRefused(
+			PARTS_REFUSED,
 			() -> analyzerService.bindTokenizer(analyzerId, tokenizerId())
 				.await().indefinitely());
 
@@ -329,15 +341,148 @@ public class AnalyzerCustomTypeTest {
 
 	@Test
 	@Order(16)
+	void should_turn_non_custom_analyzer_into_custom_with_parts() {
+		var analyzerId = createStandard(TO_CUSTOM_WITH_PARTS);
+
+		// the admin-ui changes the type and sends the parts in one call
+		analyzerService.update(analyzerId, AnalyzerWithListsDTO.builder()
+			.name(TO_CUSTOM_WITH_PARTS)
+			.type(CUSTOM)
+			.jsonConfig(jsonConfig(CUSTOM))
+			.charFilterIds(Set.of(charFilterId()))
+			.tokenFilterIds(Set.of(tokenFilterId()))
+			.tokenizerId(tokenizerId())
+			.build()
+		).await().indefinitely();
+
+		assertCustomWithAllParts(load(analyzerId));
+	}
+
+	@Test
+	@Order(17)
+	void should_turn_non_custom_analyzer_into_custom_with_parts_by_patch() {
+		var analyzerId = createStandard(PATCH_TO_CUSTOM_WITH_PARTS);
+
+		// the same, as a patch
+		analyzerService.patch(analyzerId, AnalyzerWithListsDTO.builder()
+			.name(PATCH_TO_CUSTOM_WITH_PARTS)
+			.type(CUSTOM)
+			.jsonConfig(jsonConfig(CUSTOM))
+			.charFilterIds(Set.of(charFilterId()))
+			.tokenFilterIds(Set.of(tokenFilterId()))
+			.tokenizerId(tokenizerId())
+			.build()
+		).await().indefinitely();
+
+		assertCustomWithAllParts(load(analyzerId));
+	}
+
+	@Test
+	@Order(18)
+	void should_reject_creating_analyzer_without_type_in_json_config() {
+		// a jsonConfig without type
+		var dto = AnalyzerDTO.builder()
+			.name(CREATE_WITHOUT_TYPE)
+			.type(STANDARD)
+			.jsonConfig(JSON_CONFIG)
+			.build();
+
+		assertRefused(TYPE_REFUSED, () -> analyzerService.create(dto).await().indefinitely());
+
+		// no jsonConfig at all
+		dto.setJsonConfig(null);
+
+		assertRefused(TYPE_REFUSED, () -> analyzerService.create(dto).await().indefinitely());
+	}
+
+	@Test
+	@Order(19)
+	void should_reject_creating_analyzer_with_other_type_in_json_config() {
+		// OpenSearch would read the analyzer as standard, and ignore its parts
+		var dto = AnalyzerWithListsDTO.builder()
+			.name(CREATE_OTHER_TYPE)
+			.type(CUSTOM)
+			.jsonConfig(jsonConfig(STANDARD))
+			.tokenFilterIds(Set.of(tokenFilterId()))
+			.build();
+
+		assertRefused(TYPE_REFUSED, () -> analyzerService.create(dto).await().indefinitely());
+	}
+
+	@Test
+	@Order(20)
+	void should_reject_updating_to_other_type_than_json_config() {
+		var analyzerId = createCustomWithAllParts(UPDATE_OTHER_TYPE);
+
+		// the jsonConfig still says custom
+		var dto = AnalyzerDTO.builder()
+			.name(UPDATE_OTHER_TYPE)
+			.type(STANDARD)
+			.jsonConfig(jsonConfig(CUSTOM))
+			.build();
+
+		assertRefused(
+			TYPE_REFUSED, () -> analyzerService.update(analyzerId, dto).await().indefinitely());
+
+		// nothing changed
+		assertCustomWithAllParts(load(analyzerId));
+	}
+
+	@Test
+	@Order(21)
+	void should_reject_patching_type_without_json_config() {
+		var analyzerId = createCustomWithAllParts(PATCH_KEEPS_JSON_CONFIG);
+
+		// the patch leaves the jsonConfig out, so it keeps saying custom
+		var dto = AnalyzerDTO.builder()
+			.name(PATCH_KEEPS_JSON_CONFIG)
+			.type(STANDARD)
+			.build();
+
+		assertRefused(
+			TYPE_REFUSED, () -> analyzerService.patch(analyzerId, dto).await().indefinitely());
+
+		// nothing changed
+		assertCustomWithAllParts(load(analyzerId));
+	}
+
+	@Test
+	@Order(22)
+	void should_reject_patching_with_lists_type_without_json_config() {
+		var analyzerId = createCustomWithAllParts(PATCH_WITH_LISTS_KEEPS_JSON_CONFIG);
+
+		// the same, with lists
+		var dto = AnalyzerWithListsDTO.builder()
+			.name(PATCH_WITH_LISTS_KEEPS_JSON_CONFIG)
+			.type(STANDARD)
+			.build();
+
+		assertRefused(
+			TYPE_REFUSED, () -> analyzerService.patch(analyzerId, dto).await().indefinitely());
+
+		// nothing changed
+		assertCustomWithAllParts(load(analyzerId));
+	}
+
+	@Test
+	@Order(23)
 	void tearDown() {
-		// analyzers first: they own the links to the filters
+		// analyzers first: they own the links to the filters; the refused
+		// creations are listed too, in case they stop being refused
 		for (String name : Set.of(
 			ADD_CHAR_FILTER, ADD_TOKEN_FILTER, BIND_TOKENIZER, CREATE_EMPTY_LISTS,
-			PATCH, PATCH_KEEPS_TYPE, PATCH_WITH_LISTS, TO_CUSTOM, UPDATE,
-			UPDATE_REJECTED, UPDATE_WITH_LISTS)) {
+			CREATE_OTHER_TYPE, CREATE_WITH_CHAR_FILTERS, CREATE_WITH_TOKEN_FILTERS,
+			CREATE_WITH_TOKENIZER, CREATE_WITHOUT_TYPE, PATCH, PATCH_KEEPS_TYPE,
+			PATCH_KEEPS_JSON_CONFIG, PATCH_WITH_LISTS, PATCH_WITH_LISTS_KEEPS_JSON_CONFIG,
+			PATCH_TO_CUSTOM_WITH_PARTS, TO_CUSTOM, TO_CUSTOM_WITH_PARTS, UPDATE,
+			UPDATE_OTHER_TYPE, UPDATE_REJECTED, UPDATE_WITH_LISTS)) {
 
 			analyzerService.findByName(PUBLIC, name)
-				.flatMap(analyzer -> analyzerService.deleteById(analyzer.getId()))
+				.onFailure(NoResultException.class)
+				.recoverWithNull()
+				.onItem()
+				.ifNotNull()
+				.transformToUni(analyzer -> analyzerService.deleteById(analyzer.getId()))
 				.await().indefinitely();
 		}
 
@@ -346,10 +491,29 @@ public class AnalyzerCustomTypeTest {
 		tokenizerService.deleteById(tokenizerId()).await().indefinitely();
 	}
 
+	private static void assertCustomWithAllParts(Analyzer analyzer) {
+		Assertions.assertEquals(CUSTOM, analyzer.getType());
+		Assertions.assertEquals(1, analyzer.getCharFilters().size());
+		Assertions.assertEquals(1, analyzer.getTokenFilters().size());
+		Assertions.assertNotNull(analyzer.getTokenizer());
+	}
+
 	private static void assertNoParts(Analyzer analyzer) {
 		Assertions.assertTrue(analyzer.getCharFilters().isEmpty());
 		Assertions.assertTrue(analyzer.getTokenFilters().isEmpty());
 		Assertions.assertNull(analyzer.getTokenizer());
+	}
+
+	private static void assertRefused(String reason, Executable write) {
+		var exception = Assertions.assertThrows(
+			InvalidAnalyzerConfigurationException.class, write);
+
+		Assertions.assertTrue(
+			exception.getMessage().contains(reason), exception.getMessage());
+	}
+
+	private static String jsonConfig(String type) {
+		return "{\"type\":\"" + type + "\"}";
 	}
 
 	private long charFilterId() {
@@ -361,6 +525,7 @@ public class AnalyzerCustomTypeTest {
 		var analyzer = analyzerService.create(AnalyzerWithListsDTO.builder()
 			.name(name)
 			.type(CUSTOM)
+			.jsonConfig(jsonConfig(CUSTOM))
 			.charFilterIds(Set.of(charFilterId()))
 			.tokenFilterIds(Set.of(tokenFilterId()))
 			.tokenizerId(tokenizerId())
@@ -374,6 +539,7 @@ public class AnalyzerCustomTypeTest {
 		var analyzer = analyzerService.create(AnalyzerDTO.builder()
 			.name(name)
 			.type(STANDARD)
+			.jsonConfig(jsonConfig(STANDARD))
 			.build()
 		).await().indefinitely();
 
