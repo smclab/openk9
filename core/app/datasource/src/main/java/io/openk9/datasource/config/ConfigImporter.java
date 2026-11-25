@@ -169,18 +169,20 @@ public class ConfigImporter {
 				matcher.plan(s, pkg, mode).flatMap(plan ->
 					IndexIntentChecker.check(s, pkg, plan).flatMap(findings -> {
 						List<SecretToReenter> secrets = secretsToReenter(pkg, plan);
+						CompletedPackage completed = completeAnalyzerTypes(pkg, plan);
 						List<String> blockingErrors =
 							new ArrayList<>(blockingErrors(pkg, plan));
-						blockingErrors.addAll(analyzerTypeErrors(pkg, plan));
+						blockingErrors.addAll(analyzerTypeErrors(completed.pkg(), plan));
 						blockingErrors.addAll(findings.errors());
 						List<String> warnings = new ArrayList<>(findings.warnings());
-						warnings.addAll(droppedAnalyzerParts(pkg, plan));
+						warnings.addAll(completed.warnings());
+						warnings.addAll(droppedAnalyzerParts(completed.pkg(), plan));
 						if (dryRun || !blockingErrors.isEmpty()) {
 							return Uni.createFrom().item(report(
 								dryRun, false, mode, plan, missingReferences, secrets,
 								blockingErrors, warnings, Map.of()));
 						}
-						return doApply(s, pkg, plan).map(resolvedIds -> report(
+						return doApply(s, completed.pkg(), plan).map(resolvedIds -> report(
 							false, true, mode, plan, missingReferences, secrets,
 							List.of(), warnings, resolvedIds));
 					})))
@@ -870,6 +872,108 @@ public class ConfigImporter {
 			}
 		}
 		return errors;
+	}
+
+	/**
+	 * Completes the analyzers the import writes whose type the package declares
+	 * only once: an analyzer without a type takes the one of its jsonConfig, and
+	 * a jsonConfig without a type, or null, gets the one of its analyzer.
+	 * Packages exported before the type was required in the jsonConfig have
+	 * them. Two different types, a jsonConfig that is not a JSON object, or a
+	 * field the package does not write are left to {@link #analyzerTypeErrors}.
+	 * The given package is not changed: the completed analyzers are copies.
+	 *
+	 * @return the package to write, and one warning per completed analyzer
+	 */
+	private CompletedPackage completeAnalyzerTypes(ConfigPackage pkg, ImportPlan plan) {
+		Map<String, PlannedAction> byRef = plan.byRef();
+
+		List<ConfigEntity> entities = new ArrayList<>();
+		List<String> warnings = new ArrayList<>();
+		for (ConfigEntity entity : pkg.getEntities()) {
+			PlannedAction action = byRef.get(entity.getRef());
+			ObjectNode jsonConfig = action == null
+				|| action.action() == PlannedAction.Action.SKIP
+				|| !(entity.getAttributes() instanceof AnalyzerDTO attributes)
+				? null
+				: jsonConfigObject(attributes.getJsonConfig());
+			if (jsonConfig == null) {
+				entities.add(entity);
+				continue;
+			}
+
+			AnalyzerDTO analyzer = (AnalyzerDTO) objectMapper.convertValue(
+				entity.getAttributes(), entity.getAttributes().getClass());
+			String type = analyzer.getType();
+			JsonNode declared = jsonConfig.get("type");
+			boolean typeMissing = type == null || type.isBlank();
+			boolean declaredMissing = declared == null || declared.isNull()
+				|| (declared.isTextual() && declared.asText().isEmpty());
+
+			if (typeMissing && !declaredMissing && declared.isTextual()
+				&& writes(entity, "type")) {
+
+				analyzer.setType(declared.asText());
+				warnings.add(String.format(
+					"%s (%s): the analyzer has no type, so it takes [%s] from its "
+						+ "jsonConfig",
+					entity.getRef(), entity.getKey(), analyzer.getType()));
+			}
+			else if (!typeMissing && declaredMissing && writes(entity, "jsonConfig")) {
+				analyzer.setJsonConfig(jsonConfig.put("type", type).toString());
+				warnings.add(String.format(
+					"%s (%s): the jsonConfig of the analyzer does not declare its "
+						+ "type, so [%s] is added to it",
+					entity.getRef(), entity.getKey(), type));
+			}
+			else {
+				entities.add(entity);
+				continue;
+			}
+
+			ConfigEntity completed = new ConfigEntity(
+				entity.getRef(), entity.getType(), entity.getKey(), analyzer,
+				entity.getReferences(), entity.getRedactedFields());
+			completed.setAttributeKeys(entity.getAttributeKeys());
+			entities.add(completed);
+		}
+		return new CompletedPackage(
+			new ConfigPackage(pkg.getSchemaVersion(), pkg.getMetadata(), entities),
+			warnings);
+	}
+
+	/**
+	 * A package with its analyzers completed, and one warning per completed
+	 * analyzer.
+	 */
+	private record CompletedPackage(ConfigPackage pkg, List<String> warnings) {}
+
+	/**
+	 * Tells whether the package writes an attribute of the entity: a key missing
+	 * from a package that was read is a field the package does not manage.
+	 */
+	private static boolean writes(ConfigEntity entity, String attribute) {
+		return entity.getAttributeKeys() == null
+			|| entity.getAttributeKeys().contains(attribute);
+	}
+
+	/**
+	 * The jsonConfig of an analyzer as a JSON object: empty when the jsonConfig
+	 * is missing, {@code null} when it is not a JSON object.
+	 */
+	private ObjectNode jsonConfigObject(String jsonConfig) {
+		if (jsonConfig == null || jsonConfig.isBlank()) {
+			return objectMapper.createObjectNode();
+		}
+
+		try {
+			return objectMapper.readTree(jsonConfig) instanceof ObjectNode object
+				? object
+				: null;
+		}
+		catch (JsonProcessingException e) {
+			return null;
+		}
 	}
 
 	/**

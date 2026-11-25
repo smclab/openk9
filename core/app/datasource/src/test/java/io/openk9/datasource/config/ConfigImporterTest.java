@@ -222,6 +222,10 @@ public class ConfigImporterTest {
 		ENTITY_NAME_PREFIX + "standard-analyzer-char-filter";
 	private static final String OTHER_TYPE_ANALYZER_NAME =
 		ENTITY_NAME_PREFIX + "other-type-analyzer";
+	private static final String UNTYPED_CONFIG_ANALYZER_NAME =
+		ENTITY_NAME_PREFIX + "untyped-config-analyzer";
+	private static final String UNTYPED_ANALYZER_NAME =
+		ENTITY_NAME_PREFIX + "untyped-analyzer";
 
 	@Inject
 	ConfigExporter configExporter;
@@ -1765,6 +1769,86 @@ public class ConfigImporterTest {
 
 		// 4. Clean up the analyzer and its parts
 		removeAnalyzerWithParts(OTHER_TYPE_ANALYZER_NAME);
+	}
+
+	@Test
+	void a_json_config_without_type_takes_the_type_of_its_analyzer() {
+		// A package exported before the type was required in the jsonConfig: the
+		// analyzer is custom, but its jsonConfig is null. The type is declared
+		// once, so the import completes the jsonConfig instead of blocking.
+
+		// 1. A custom analyzer with a tokenizer, a char filter and a token filter
+		Long analyzerId = seedCustomAnalyzerWithParts(UNTYPED_CONFIG_ANALYZER_NAME);
+
+		// 2. Overwrite from a package where the jsonConfig is null
+		ConfigPackage pkg = new ConfigPackage(
+			ConfigPackage.CURRENT_SCHEMA_VERSION, null,
+			List.of(analyzerNode(
+				"ANALYZER-UNTYPED-CONFIG", UNTYPED_CONFIG_ANALYZER_NAME, "custom",
+				null, new LinkedHashMap<>())));
+
+		ImportReport preview = configImporter
+			.importConfig(TENANT_ID, pkg, ImportMode.OVERWRITE, true)
+			.await().indefinitely();
+		ImportReport applied = configImporter
+			.importConfig(TENANT_ID, pkg, ImportMode.OVERWRITE, false)
+			.await().indefinitely();
+
+		// 3. The preview and the apply both report the completed jsonConfig
+		for (ImportReport report : List.of(preview, applied)) {
+			assertTrue(report.blockingErrors().isEmpty(), report.blockingErrors()::toString);
+			assertTrue(
+				report.warnings().stream().anyMatch(warning ->
+					warning.contains(UNTYPED_CONFIG_ANALYZER_NAME)
+						&& warning.contains("jsonConfig")),
+				"the completed jsonConfig must be reported: " + report.warnings());
+		}
+
+		// 4. The analyzer declares its type in the jsonConfig and keeps its parts
+		assertTrue(applied.applied());
+		Analyzer analyzer = loadAnalyzerWithParts(analyzerId);
+		assertEquals("custom", analyzer.getType());
+		assertTrue(AnalyzerService.declaresType("custom", analyzer.getJsonConfig()));
+		assertNotNull(analyzer.getTokenizer());
+		assertFalse(analyzer.getCharFilters().isEmpty());
+		assertFalse(analyzer.getTokenFilters().isEmpty());
+
+		// 5. Clean up the analyzer and its parts
+		removeAnalyzerWithParts(UNTYPED_CONFIG_ANALYZER_NAME);
+	}
+
+	@Test
+	void an_analyzer_without_type_takes_the_type_of_its_json_config() {
+		// The type column was left empty while the jsonConfig declares the type:
+		// the import takes the type from the jsonConfig.
+
+		// 1. A package with an analyzer whose type is empty
+		ConfigPackage pkg = new ConfigPackage(
+			ConfigPackage.CURRENT_SCHEMA_VERSION, null,
+			List.of(analyzerNode(
+				"ANALYZER-UNTYPED", UNTYPED_ANALYZER_NAME, "",
+				"{\"type\":\"standard\",\"max_token_length\":5}",
+				new LinkedHashMap<>())));
+
+		ImportReport report = configImporter
+			.importConfig(TENANT_ID, pkg, ImportMode.SKIP, false)
+			.await().indefinitely();
+
+		// 2. The import is applied and reports the completed type
+		assertTrue(report.applied(), report.blockingErrors()::toString);
+		assertTrue(
+			report.warnings().stream().anyMatch(warning ->
+				warning.contains(UNTYPED_ANALYZER_NAME) && warning.contains("standard")),
+			"the completed type must be reported: " + report.warnings());
+
+		// 3. The analyzer takes the type of its jsonConfig
+		Analyzer analyzer = EntitiesUtils.getEntity(
+			UNTYPED_ANALYZER_NAME, analyzerService, sessionFactory);
+		assertEquals("standard", analyzer.getType());
+		assertTrue(AnalyzerService.declaresType("standard", analyzer.getJsonConfig()));
+
+		// 4. Clean up the analyzer
+		EntitiesUtils.removeEntity(UNTYPED_ANALYZER_NAME, analyzerService, sessionFactory);
 	}
 
 	@Test
