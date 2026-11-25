@@ -1,0 +1,72 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  ~ Copyright (c) 2020-present SMC Treviso s.r.l. All rights reserved.
+  ~
+  ~ This program is free software: you can redistribute it and/or modify
+  ~ it under the terms of the GNU Affero General Public License as published by
+  ~ the Free Software Foundation, either version 3 of the License, or
+  ~ (at your option) any later version.
+  ~
+  ~ This program is distributed in the hope that it will be useful,
+  ~ but WITHOUT ANY WARRANTY; without even the implied warranty of
+  ~ MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+  ~ GNU Affero General Public License for more details.
+  ~
+  ~ You should have received a copy of the GNU Affero General Public License
+  ~ along with this program.  If not, see <http://www.gnu.org/licenses/>.
+  -->
+
+<databaseChangeLog
+	xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+	xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+	xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog
+                      http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-latest.xsd"
+	objectQuotingStrategy="QUOTE_ONLY_RESERVED_WORDS"
+	logicalFilePath="db/datasource/2026/11/25-01-changelog.xml">
+
+	<!--
+	  OpenSearch takes the type of an analyzer from its jsonConfig, and an
+	  analyzer is saved only when its jsonConfig declares its type. The
+	  json_config column was added nullable and never filled, so older
+	  analyzers may have no type in it, or no type column at all.
+	  When one of the two is missing, it is taken from the other. Analyzers
+	  whose two types differ, or whose jsonConfig is not a JSON object, are
+	  left as they are: there is no way to tell which type is right.
+	-->
+	<changeSet id="1795597200-1" author="openk9">
+		<comment>Add the analyzer type to the jsonConfig that does not declare it</comment>
+		<sql>
+			UPDATE analyzer
+			SET json_config = JSON_MERGEPATCH(
+				CASE
+					WHEN NVL(DBMS_LOB.GETLENGTH(TRIM(json_config)), 0) = 0
+					THEN TO_CLOB('{}')
+					ELSE json_config
+				END,
+				JSON_OBJECT('type' VALUE type)
+				RETURNING CLOB)
+			WHERE TRIM(type) IS NOT NULL
+			AND (
+				NVL(DBMS_LOB.GETLENGTH(TRIM(json_config)), 0) = 0
+				OR (
+					json_config IS JSON
+					AND REGEXP_LIKE(json_config, '^\s*\{')
+					AND JSON_VALUE(json_config, '$.type') IS NULL
+				)
+			)
+		</sql>
+	</changeSet>
+
+	<changeSet id="1795597200-2" author="openk9">
+		<comment>Take the analyzer type from the jsonConfig when the type is missing</comment>
+		<sql>
+			UPDATE analyzer
+			SET type = JSON_VALUE(json_config, '$.type')
+			WHERE TRIM(type) IS NULL
+			AND json_config IS JSON
+			AND JSON_EXISTS(json_config, '$.type?(@.type() == "string")')
+			AND JSON_VALUE(json_config, '$.type') IS NOT NULL
+		</sql>
+	</changeSet>
+
+</databaseChangeLog>
