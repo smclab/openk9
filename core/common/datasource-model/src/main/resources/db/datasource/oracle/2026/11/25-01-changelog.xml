@@ -32,6 +32,8 @@
 	  When one of the two is missing, it is taken from the other. Analyzers
 	  whose two types differ, or whose jsonConfig is not a JSON object, are
 	  left as they are: there is no way to tell which type is right.
+	  The jsonConfig is read as strict JSON with unique keys, since lax JSON
+	  and duplicate keys are read differently by Oracle and the datasource.
 	-->
 	<changeSet id="1795597200-1" author="openk9">
 		<comment>Add the analyzer type to the jsonConfig that does not declare it</comment>
@@ -49,9 +51,16 @@
 			AND (
 				NVL(DBMS_LOB.GETLENGTH(TRIM(json_config)), 0) = 0
 				OR (
-					json_config IS JSON
+					json_config IS JSON STRICT WITH UNIQUE KEYS
 					AND REGEXP_LIKE(json_config, '^\s*\{')
-					AND JSON_VALUE(json_config, '$.type') IS NULL
+					AND (
+						JSON_VALUE(json_config, '$.type.type()') IS NULL
+						OR JSON_VALUE(json_config, '$.type.type()') = 'null'
+						OR (
+							JSON_VALUE(json_config, '$.type.type()') = 'string'
+							AND JSON_VALUE(json_config, '$.type') IS NULL
+						)
+					)
 				)
 			)
 		</sql>
@@ -63,8 +72,9 @@
 			UPDATE analyzer
 			SET type = JSON_VALUE(json_config, '$.type')
 			WHERE TRIM(type) IS NULL
-			AND json_config IS JSON
-			AND JSON_EXISTS(json_config, '$.type?(@.type() == "string")')
+			AND json_config IS JSON STRICT WITH UNIQUE KEYS
+			AND REGEXP_LIKE(json_config, '^\s*\{')
+			AND JSON_VALUE(json_config, '$.type.type()') = 'string'
 			AND JSON_VALUE(json_config, '$.type') IS NOT NULL
 		</sql>
 	</changeSet>
