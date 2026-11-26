@@ -30,6 +30,7 @@ from fastapi import (
     File,
     Header,
     HTTPException,
+    Query,
     Request,
     UploadFile,
     status,
@@ -49,10 +50,12 @@ from app.external_services.grpc.grpc_client import (
 from app.models import models
 from app.rag.chain import get_agentic_rag
 from app.rag.evaluations import evaluations
+from app.utils import labelled_documents
 from app.utils import openapi_definitions as openapi
 from app.utils.authentication import decode_token, unauthorized_response
 from app.utils.embedding import documents_embedding
 from app.utils.file_upload import process_file
+from app.utils.labelled_documents import DocumentKind
 from app.utils.llm import get_configurations
 from app.utils.logger import debug_extra, get_logger
 from app.utils.opensearch_client import get_opensearch_client
@@ -1439,6 +1442,7 @@ def save_guardrails_documents(
 @app.post(
     "/api/rag/embed-guardrails",
     tags=["RAG"],
+    deprecated=True,
 )
 async def embed_guardrails(
     credentials: Annotated[HTTPBasicCredentials, Depends(security)],
@@ -1763,6 +1767,7 @@ def save_domains_documents(
 @app.post(
     "/api/rag/embed-domains",
     tags=["RAG"],
+    deprecated=True,
 )
 async def embed_domains(
     credentials: Annotated[HTTPBasicCredentials, Depends(security)],
@@ -1827,6 +1832,195 @@ async def embed_domains(
     return save_domains_documents(
         OPENSEARCH_HOST, tenant_id, embedded_documents, vector_size
     )
+
+
+# The labelled documents API is internal: the datasource calls it on behalf of
+# the tenant admin, after checking the labels against the tenant's tables. It
+# stays outside /api/rag, the only prefix the gateway routes to this module.
+INTERNAL_DOCUMENTS_PATH = "/internal/documents/{kind}"
+
+
+def _tenant_of(headers: models.CommonHeadersMinimal) -> str:
+    if not headers.x_tenant_id:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Missing x_tenant_id header.",
+        )
+    return headers.x_tenant_id
+
+
+def _embedder(tenant_id: str):
+    """The embedding function of the tenant's model, and its vector size."""
+    configuration = get_embedding_model_configuration(
+        grpc_host=GRPC_DATASOURCE_HOST, tenant_id=tenant_id
+    )
+
+    def embed(text):
+        return documents_embedding(
+            grpc_host_embedding=GRPC_EMBEDDING_MODULE_HOST,
+            embedding_model_configuration=configuration,
+            document={"text": text},
+        )
+
+    return embed, configuration.get("vector_size")
+
+
+def _document_not_found(document_id: str):
+    return HTTPException(
+        status_code=status.HTTP_404_NOT_FOUND,
+        detail=f"Document {document_id} not found.",
+    )
+
+
+@app.get(INTERNAL_DOCUMENTS_PATH, tags=["Internal"])
+def list_labelled_documents(
+    kind: DocumentKind,
+    headers: Annotated[models.CommonHeadersMinimal, Header()],
+    label: str | None = None,
+    unlabelled: bool = False,
+    page: Annotated[int, Query(ge=0)] = 0,
+    size: Annotated[int, Query(ge=1, le=100)] = 20,
+):
+    """A page of the documents, filtered by label or without one."""
+    tenant_id = _tenant_of(headers)
+    return labelled_documents.list_documents(
+        get_opensearch_client(OPENSEARCH_HOST),
+        kind,
+        kind.index(tenant_id),
+        label,
+        unlabelled,
+        page,
+        size,
+    )
+
+
+@app.get(f"{INTERNAL_DOCUMENTS_PATH}/counts", tags=["Internal"])
+def count_labelled_documents(
+    kind: DocumentKind,
+    headers: Annotated[models.CommonHeadersMinimal, Header()],
+):
+    """The number of documents for each label, without one, and in all."""
+    tenant_id = _tenant_of(headers)
+    return labelled_documents.count_documents(
+        get_opensearch_client(OPENSEARCH_HOST), kind, kind.index(tenant_id)
+    )
+
+
+@app.post(INTERNAL_DOCUMENTS_PATH, tags=["Internal"])
+def add_labelled_documents(
+    kind: DocumentKind,
+    documents: list[models.LabelledText],
+    headers: Annotated[models.CommonHeadersMinimal, Header()],
+):
+    """Embed and index the texts, each with its label."""
+    tenant_id = _tenant_of(headers)
+    embed, vector_size = _embedder(tenant_id)
+    ids = labelled_documents.add_documents(
+        get_opensearch_client(OPENSEARCH_HOST),
+        kind,
+        kind.index(tenant_id),
+        [(document.text, document.label) for document in documents],
+        embed,
+        vector_size,
+    )
+    return {"ids": ids}
+
+
+@app.put(f"{INTERNAL_DOCUMENTS_PATH}/{{document_id}}/label", tags=["Internal"])
+def update_labelled_document_label(
+    kind: DocumentKind,
+    document_id: str,
+    update: models.LabelUpdate,
+    headers: Annotated[models.CommonHeadersMinimal, Header()],
+):
+    """Change the label of a document, or remove it, keeping its vector."""
+    tenant_id = _tenant_of(headers)
+    try:
+        ids = labelled_documents.update_label(
+            get_opensearch_client(OPENSEARCH_HOST),
+            kind,
+            kind.index(tenant_id),
+            document_id,
+            update.label,
+        )
+    except NotFoundError:
+        raise _document_not_found(document_id)
+    return {"ids": ids}
+
+
+@app.put(f"{INTERNAL_DOCUMENTS_PATH}/{{document_id}}/text", tags=["Internal"])
+def update_labelled_document_text(
+    kind: DocumentKind,
+    document_id: str,
+    update: models.TextUpdate,
+    headers: Annotated[models.CommonHeadersMinimal, Header()],
+):
+    """Replace a document with the chunks of a new text, keeping its label."""
+    tenant_id = _tenant_of(headers)
+    embed, vector_size = _embedder(tenant_id)
+    try:
+        ids = labelled_documents.update_text(
+            get_opensearch_client(OPENSEARCH_HOST),
+            kind,
+            kind.index(tenant_id),
+            document_id,
+            update.text,
+            embed,
+            vector_size,
+        )
+    except NotFoundError:
+        raise _document_not_found(document_id)
+    return {"ids": ids}
+
+
+@app.post(f"{INTERNAL_DOCUMENTS_PATH}/move", tags=["Internal"])
+def move_labelled_documents(
+    kind: DocumentKind,
+    move: models.DocumentsMove,
+    headers: Annotated[models.CommonHeadersMinimal, Header()],
+):
+    """Move every document of a label to another one, or to none."""
+    tenant_id = _tenant_of(headers)
+    updated = labelled_documents.move_documents(
+        get_opensearch_client(OPENSEARCH_HOST),
+        kind,
+        kind.index(tenant_id),
+        move.source,
+        move.target,
+    )
+    return {"updated": updated}
+
+
+@app.post(f"{INTERNAL_DOCUMENTS_PATH}/delete", tags=["Internal"])
+def delete_labelled_documents(
+    kind: DocumentKind,
+    documents: models.DocumentIds,
+    headers: Annotated[models.CommonHeadersMinimal, Header()],
+):
+    """Delete the documents."""
+    tenant_id = _tenant_of(headers)
+    deleted = labelled_documents.delete_documents(
+        get_opensearch_client(OPENSEARCH_HOST), kind.index(tenant_id), documents.ids
+    )
+    return {"deleted": deleted}
+
+
+@app.post(f"{INTERNAL_DOCUMENTS_PATH}/reindex", tags=["Internal"])
+def reindex_labelled_documents(
+    kind: DocumentKind,
+    headers: Annotated[models.CommonHeadersMinimal, Header()],
+):
+    """Embed every document again with the current model of the tenant."""
+    tenant_id = _tenant_of(headers)
+    embed, vector_size = _embedder(tenant_id)
+    reindexed = labelled_documents.reindex_documents(
+        get_opensearch_client(OPENSEARCH_HOST),
+        kind,
+        kind.index(tenant_id),
+        embed,
+        vector_size,
+    )
+    return {"reindexed": reindexed}
 
 
 @app.get(

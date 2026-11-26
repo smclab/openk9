@@ -19,8 +19,9 @@ output guardrail. The architecture page of the documentation,
 `docs/docs/architecture/orchestrated-rag-module.md`, describes the turn.
 
 Chat management (`/api/rag/user-chats`, `/api/rag/chat/{chat_id}`), uploads,
-`embed-domains`, `embed-guardrails`, `/api/rag/evaluate` and `/health` work as
-in `agentic-rag-module`.
+`embed-domains`, `embed-guardrails` (deprecated), the internal API of the
+guardrail and domain documents (`/internal/documents/{kind}`, called by the
+datasource), `/api/rag/evaluate` and `/health` work as in `agentic-rag-module`.
 
 ### Choosing the module
 
