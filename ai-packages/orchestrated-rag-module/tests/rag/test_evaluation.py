@@ -267,9 +267,10 @@ def test_a_turn_leaves_a_root_span_with_what_the_evaluation_reads(spans):
     deps = _deps()
     deps.discoveries_run = 1
 
-    evaluations.record_turn(
-        started_ns=1, question="Chi e' il RUP?", response="Mario Rossi.", deps=deps, used_rag=True
-    )
+    with evaluations.start_turn(question="Chi e' il RUP?", chat_id="c1", user_id="u1") as span:
+        evaluations.record_turn(
+            span, question="Chi e' il RUP?", response="Mario Rossi.", deps=deps, used_rag=True
+        )
 
     (span,) = spans.get_finished_spans()
     assert span.name == evaluations.TURN_SPAN_NAME

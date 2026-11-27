@@ -29,11 +29,9 @@ their own calls do not become spans to evaluate.
 """
 
 import json
-import time
 from enum import Enum
 
 from openinference.instrumentation import suppress_tracing
-from opentelemetry import context as otel_context
 from opentelemetry import trace
 from phoenix.client import Client
 from pydantic import BaseModel, Field
@@ -48,11 +46,26 @@ logger = get_logger(__name__)
 TURN_SPAN_NAME = "orchestrated_rag_turn"
 
 
-def record_turn(*, started_ns: int, question: str, response: str, deps, used_rag: bool) -> None:
-    """Leave the root span of a turn, for the offline evaluation. A no-op without tracing."""
-    span = trace.get_tracer(__name__).start_span(
-        TURN_SPAN_NAME, context=otel_context.Context(), start_time=started_ns
+def start_turn(*, question: str, chat_id, user_id):
+    """
+    Open the root span of a turn, current until the turn ends: the runs of the
+    agents of the turn become its children, so the turn is one trace, with the
+    chat as its session. A no-op without tracing.
+    """
+    attributes = {
+        "openinference.span.kind": "CHAIN",
+        "input.value": question,
+        "session.id": chat_id,
+        "user.id": user_id,
+    }
+    return trace.get_tracer(__name__).start_as_current_span(
+        TURN_SPAN_NAME,
+        attributes={key: value for key, value in attributes.items() if value is not None},
     )
+
+
+def record_turn(span, *, question: str, response: str, deps, used_rag: bool) -> None:
+    """Write on the root span of a turn what the offline evaluation reads."""
     context = [
         {
             "metadata": {"document_id": document_id},
@@ -60,8 +73,6 @@ def record_turn(*, started_ns: int, question: str, response: str, deps, used_rag
         }
         for document_id in deps.delivered_ids
     ]
-    span.set_attribute("openinference.span.kind", "CHAIN")
-    span.set_attribute("input.value", question)
     span.set_attribute(
         "output.value",
         json.dumps(
@@ -74,7 +85,6 @@ def record_turn(*, started_ns: int, question: str, response: str, deps, used_rag
         ),
     )
     span.set_attribute("output.mime_type", "application/json")
-    span.end(end_time=time.time_ns())
 
 
 class ClassificationEnum(str, Enum):

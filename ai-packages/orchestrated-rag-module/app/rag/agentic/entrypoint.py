@@ -36,6 +36,8 @@ import json
 import time
 
 from fastapi import HTTPException
+from opentelemetry import trace
+from opentelemetry.trace import StatusCode
 
 from app.external_services.grpc.grpc_client import get_embedding_model_configuration
 from app.rag.agentic import (
@@ -55,7 +57,7 @@ from app.rag.agentic.persistence import (
     FrontendConversationStore,
     OpenSearchConversationStore,
 )
-from app.rag.evaluations import record_turn
+from app.rag.evaluations import record_turn, start_turn
 from app.utils.authentication import unauthorized_response
 from app.utils.error_events import error_event
 from app.utils.query_validation import is_blank_query
@@ -298,7 +300,9 @@ async def run_turn(
         history sent by the client for an anonymous one.
     :param guardrails_configuration: The guardrails of the tenant.
     """
-    started_ns = time.time_ns()
+    # the root span of the turn, opened by get_agentic_rag: read it here, since
+    # the answer is saved inside the span of the orchestrator
+    turn_span = trace.get_current_span()
     real_time_evaluation = bool(deps.rag_configuration.get("enable_real_time_evaluation"))
     media_only = bool(deps.media) and is_blank_query(search_text)
     if not media_only and not real_time_evaluation:
@@ -348,7 +352,7 @@ async def run_turn(
             evaluation_fields=evaluation_fields,
         )
         record_turn(
-            started_ns=started_ns,
+            turn_span,
             question=search_text,
             response=output.message,
             deps=deps,
@@ -499,144 +503,149 @@ async def get_agentic_rag(
         f"{content_fingerprint('query', search_text)} {context}"
         + debug_extra(logger, query=search_text)
     )
-    try:
-        model = build_model(llm_configuration)
-        # The documents are found only through tools, and PydanticAI drops the
-        # tools of a model that cannot call them: the orchestrator would answer
-        # without documents. With bypass_rag it has no tools, so any model answers.
-        if not model.profile.get("supports_tools", True) and not rag_configuration.get(
-            "bypass_rag"
-        ):
-            logger.warning(
-                f"[request] model_type={llm_configuration.get('model_type')} cannot call "
-                "tools: configure an OpenAI-compatible endpoint with tool calling, "
-                f"or enable bypass_rag {context}"
-            )
-            outcome = "ERROR"
-            yield json.dumps({"chunk": MODEL_WITHOUT_TOOLS_MESSAGE, "type": "ERROR"})
-            return
-        if rag_configuration.get("rerank"):
-            # The module has no reranker: the flag stays in the RAG
-            # configuration of the core, and is ignored. Once per turn, not per search.
-            logger.warning(
-                f"[retrieval] rerank is on in the RAG configuration but this module does "
-                f"not use it {context}"
-            )
-        deps = AgenticDeps(
-            rag_configuration=rag_configuration,
-            llm_configuration=llm_configuration,
-            opensearch_host=opensearch_host,
-            grpc_host_datasource=grpc_host_datasource,
-            grpc_host_embedding=grpc_host_embedding,
-            tenant_id=tenant_id,
-            orchestrator_model=model,
-            discovery_model=model,
-            user_id=user_id,
-            chat_id=chat_id,
-            datasource_ids=datasource_ids or [],
-            request_search_args={
-                "jwt": jwt,
-                "extra": extra,
-                "sort": sort,
-                "sort_after_key": sort_after_key,
-                "language": language,
-            },
-            # of the tokens of the search UI only the filters: the Discovery
-            # writes the text it searches
-            filter_tokens=[token for token in search_query or [] if token.filter],
-            media=media,
-        )
-        if retrieve_from_uploaded_documents:
-            # the uploaded documents belong to a user and a chat: an anonymous
-            # user has none to search
-            if not user_id:
-                unauthorized_response()
-            deps.retrieve_fn = retrieval.uploaded_documents_retrieve_fn(
+    # the root span of the turn: current until the turn ends, interrupted or not,
+    # so that every agent run of the turn lands in its trace
+    with start_turn(question=search_text, chat_id=chat_id, user_id=user_id) as turn_span:
+        try:
+            model = build_model(llm_configuration)
+            # The documents are found only through tools, and PydanticAI drops the
+            # tools of a model that cannot call them: the orchestrator would answer
+            # without documents. With bypass_rag it has no tools, so any model answers.
+            if not model.profile.get("supports_tools", True) and not rag_configuration.get(
+                "bypass_rag"
+            ):
+                logger.warning(
+                    f"[request] model_type={llm_configuration.get('model_type')} cannot call "
+                    "tools: configure an OpenAI-compatible endpoint with tool calling, "
+                    f"or enable bypass_rag {context}"
+                )
+                outcome = "ERROR"
+                yield json.dumps({"chunk": MODEL_WITHOUT_TOOLS_MESSAGE, "type": "ERROR"})
+                return
+            if rag_configuration.get("rerank"):
+                # The module has no reranker: the flag stays in the RAG
+                # configuration of the core, and is ignored. Once per turn, not per search.
+                logger.warning(
+                    f"[retrieval] rerank is on in the RAG configuration but this module does "
+                    f"not use it {context}"
+                )
+            deps = AgenticDeps(
+                rag_configuration=rag_configuration,
+                llm_configuration=llm_configuration,
+                opensearch_host=opensearch_host,
+                grpc_host_datasource=grpc_host_datasource,
+                grpc_host_embedding=grpc_host_embedding,
+                tenant_id=tenant_id,
+                orchestrator_model=model,
+                discovery_model=model,
                 user_id=user_id,
                 chat_id=chat_id,
-                grpc_host_embedding=grpc_host_embedding,
-                embedding_model_configuration=await asyncio.to_thread(
-                    get_embedding_model_configuration,
-                    grpc_host=grpc_host_datasource,
-                    tenant_id=tenant_id,
-                ),
+                datasource_ids=datasource_ids or [],
+                request_search_args={
+                    "jwt": jwt,
+                    "extra": extra,
+                    "sort": sort,
+                    "sort_after_key": sort_after_key,
+                    "language": language,
+                },
+                # of the tokens of the search UI only the filters: the Discovery
+                # writes the text it searches
+                filter_tokens=[token for token in search_query or [] if token.filter],
+                media=media,
             )
+            if retrieve_from_uploaded_documents:
+                # the uploaded documents belong to a user and a chat: an anonymous
+                # user has none to search
+                if not user_id:
+                    unauthorized_response()
+                deps.retrieve_fn = retrieval.uploaded_documents_retrieve_fn(
+                    user_id=user_id,
+                    chat_id=chat_id,
+                    grpc_host_embedding=grpc_host_embedding,
+                    embedding_model_configuration=await asyncio.to_thread(
+                        get_embedding_model_configuration,
+                        grpc_host=grpc_host_datasource,
+                        tenant_id=tenant_id,
+                    ),
+                )
 
-        # Every search of the turn carries the image, and the core refuses it on a bucket
-        # that does not search with KNN. The check comes before the orchestrator, because
-        # the Discovery does not see the image and may end the turn without any search.
-        # With bypass_rag only an image alone is searched.
-        retrieve_type = deps.retrieve_top_k_args()["retrieve_type"]
-        searches_image = bool(media) and (
-            is_blank_query(search_text) or not rag_configuration.get("bypass_rag")
-        )
-        if searches_image and retrieve_type != retrieval.MEDIA_TOKEN_TYPE:
-            logger.warning(
-                f"[request] image refused: retrieve_type={retrieve_type} is not "
-                f"{retrieval.MEDIA_TOKEN_TYPE} {context}"
+            # Every search of the turn carries the image, and the core refuses it on a bucket
+            # that does not search with KNN. The check comes before the orchestrator, because
+            # the Discovery does not see the image and may end the turn without any search.
+            # With bypass_rag only an image alone is searched.
+            retrieve_type = deps.retrieve_top_k_args()["retrieve_type"]
+            searches_image = bool(media) and (
+                is_blank_query(search_text) or not rag_configuration.get("bypass_rag")
             )
-            outcome = "ERROR"
-            yield json.dumps(
-                {
-                    "chunk": UNEXPECTED_ERROR_MESSAGE,
-                    "type": "ERROR",
-                    "message": retrieval.MEDIA_NEEDS_VECTOR_SEARCH_MESSAGE,
-                }
-            )
-            return
-
-        # A logged user keeps the chat on OpenSearch; for an anonymous one the
-        # client sends the history with every request.
-        store = (
-            OpenSearchConversationStore(opensearch_host, tenant_id, user_id)
-            if (user_id and chat_id)
-            else FrontendConversationStore(chat_history)
-        )
-
-        async for event in run_turn(
-            rag_type=rag_type,
-            search_text=search_text,
-            deps=deps,
-            store=store,
-            chat_id=chat_id,
-            user_id=user_id,
-            chat_sequence_number=chat_sequence_number,
-            retrieve_from_uploaded_documents=retrieve_from_uploaded_documents,
-            enable_conversation_title=rag_configuration.get("enable_conversation_title"),
-            guardrails_configuration=guardrails_configuration,
-        ):
-            parsed = json.loads(event)
-            if parsed["type"] == "ERROR":
+            if searches_image and retrieve_type != retrieval.MEDIA_TOKEN_TYPE:
+                logger.warning(
+                    f"[request] image refused: retrieve_type={retrieve_type} is not "
+                    f"{retrieval.MEDIA_TOKEN_TYPE} {context}"
+                )
                 outcome = "ERROR"
-            elif parsed["type"] == "GUARDRAIL":
-                outcome = "BLOCKED_INPUT"
-            elif parsed["type"] == "CANCEL":
-                blocked = parsed["chunk"] == streaming.OUTPUT_GUARDRAIL_CANCEL_MESSAGE
-                outcome = "BLOCKED_OUTPUT" if blocked else "OFF_SCOPE"
-            yield event
+                yield json.dumps(
+                    {
+                        "chunk": UNEXPECTED_ERROR_MESSAGE,
+                        "type": "ERROR",
+                        "message": retrieval.MEDIA_NEEDS_VECTOR_SEARCH_MESSAGE,
+                    }
+                )
+                return
 
-    except Exception as e:  # noqa: BLE001
-        if isinstance(e, HTTPException) and e.status_code == 401:
-            # a refused request, not a fault of the module
-            logger.warning(f"[request] refused: {e.detail} {context}")
-        else:
-            logger.exception(f"Unexpected error: {e} {context}")
-        outcome = "ERROR"
-        detail = str(e).lower()
-        if any(marker in detail for marker in CONTENT_POLICY_MARKERS):
-            outcome = "BLOCKED_OUTPUT"
-            logger.warning(f"[output_guardrail] BLOCKED by provider content policy {context}")
-            yield json.dumps({"chunk": GUARDRAIL_VIOLATION_MESSAGE, "type": "GUARDRAIL"})
-            yield json.dumps({"chunk": "", "type": "END"})
-            return
-        if "rate_limit" in detail or "429" in detail:
-            yield json.dumps({"chunk": RATE_LIMIT_MESSAGE, "type": "ERROR"})
-            return
-        # the detail of the exception stays in the logs
-        yield json.dumps(error_event(e, UNEXPECTED_ERROR_MESSAGE))
-    finally:
-        tokens = render_token_usage(deps and deps.usage, llm_configuration.get("model"))
-        logger.info(
-            f"[request] end outcome={outcome} "
-            f"duration_ms={int((time.monotonic() - started_at) * 1000)} {context} {tokens}"
-        )
+            # A logged user keeps the chat on OpenSearch; for an anonymous one the
+            # client sends the history with every request.
+            store = (
+                OpenSearchConversationStore(opensearch_host, tenant_id, user_id)
+                if (user_id and chat_id)
+                else FrontendConversationStore(chat_history)
+            )
+
+            async for event in run_turn(
+                rag_type=rag_type,
+                search_text=search_text,
+                deps=deps,
+                store=store,
+                chat_id=chat_id,
+                user_id=user_id,
+                chat_sequence_number=chat_sequence_number,
+                retrieve_from_uploaded_documents=retrieve_from_uploaded_documents,
+                enable_conversation_title=rag_configuration.get("enable_conversation_title"),
+                guardrails_configuration=guardrails_configuration,
+            ):
+                parsed = json.loads(event)
+                if parsed["type"] == "ERROR":
+                    outcome = "ERROR"
+                elif parsed["type"] == "GUARDRAIL":
+                    outcome = "BLOCKED_INPUT"
+                elif parsed["type"] == "CANCEL":
+                    blocked = parsed["chunk"] == streaming.OUTPUT_GUARDRAIL_CANCEL_MESSAGE
+                    outcome = "BLOCKED_OUTPUT" if blocked else "OFF_SCOPE"
+                yield event
+
+        except Exception as e:  # noqa: BLE001
+            turn_span.record_exception(e)
+            turn_span.set_status(StatusCode.ERROR, f"{type(e).__name__}: {e}")
+            if isinstance(e, HTTPException) and e.status_code == 401:
+                # a refused request, not a fault of the module
+                logger.warning(f"[request] refused: {e.detail} {context}")
+            else:
+                logger.exception(f"Unexpected error: {e} {context}")
+            outcome = "ERROR"
+            detail = str(e).lower()
+            if any(marker in detail for marker in CONTENT_POLICY_MARKERS):
+                outcome = "BLOCKED_OUTPUT"
+                logger.warning(f"[output_guardrail] BLOCKED by provider content policy {context}")
+                yield json.dumps({"chunk": GUARDRAIL_VIOLATION_MESSAGE, "type": "GUARDRAIL"})
+                yield json.dumps({"chunk": "", "type": "END"})
+                return
+            if "rate_limit" in detail or "429" in detail:
+                yield json.dumps({"chunk": RATE_LIMIT_MESSAGE, "type": "ERROR"})
+                return
+            # the detail of the exception stays in the logs
+            yield json.dumps(error_event(e, UNEXPECTED_ERROR_MESSAGE))
+        finally:
+            tokens = render_token_usage(deps and deps.usage, llm_configuration.get("model"))
+            logger.info(
+                f"[request] end outcome={outcome} "
+                f"duration_ms={int((time.monotonic() - started_at) * 1000)} {context} {tokens}"
+            )
