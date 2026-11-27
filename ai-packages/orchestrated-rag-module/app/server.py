@@ -99,7 +99,6 @@ if ARIZE_PHOENIX_ENABLED:
     tracer_provider = register(
         project_name=ARIZE_PHOENIX_PROJECT_NAME,
         endpoint=ARIZE_PHOENIX_ENDPOINT,
-        auto_instrument=True,
     )
     # every agent of the turn traces its runs, tool calls and model requests
     Agent.instrument_all(InstrumentationSettings(tracer_provider=tracer_provider))

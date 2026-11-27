@@ -32,10 +32,10 @@ import json
 import time
 from enum import Enum
 
+from openinference.instrumentation import suppress_tracing
 from opentelemetry import context as otel_context
 from opentelemetry import trace
 from phoenix.client import Client
-from phoenix.trace import suppress_tracing
 from pydantic import BaseModel, Field
 from pydantic_ai import Agent
 
