@@ -18,13 +18,16 @@
 """The rerank flag of the RAG configuration (#2770).
 
 The URL of the reranker never reached the module, so with the flag on the
-search failed. The reranker is gone: the flag is ignored, and a warning says so.
+search failed. The reranker is gone: the flag is ignored, and a warning says so
+once per turn, not once per search.
 """
 
+import asyncio
+import json
 import logging
 from unittest.mock import MagicMock
 
-from app.rag.agentic import retrieval
+from app.rag.agentic import entrypoint, retrieval
 from app.rag.agentic.deps import AgenticDeps
 
 QUERY = "zephyr"
@@ -83,17 +86,70 @@ def _rerank_warnings(caplog):
     ]
 
 
-def test_rerank_on_searches_without_a_reranker_and_warns(monkeypatch, caplog):
+def test_rerank_on_searches_without_a_reranker(monkeypatch, caplog):
     with caplog.at_level(logging.WARNING, logger="app"):
         document_ids = _retrieve(monkeypatch, _deps({"rerank": True}))
 
     assert document_ids == ["doc-0", "doc-1", "doc-2"]
-    assert len(_rerank_warnings(caplog)) == 1
+    # the search itself says nothing: the warning is the turn's, once
+    assert _rerank_warnings(caplog) == []
+
+
+def _turn(monkeypatch, rag_configuration, searches=3):
+    """A turn of ``get_agentic_rag`` whose orchestrator searches ``searches`` times."""
+
+    async def fake_run_turn(*, deps, **_):
+        for _ in range(searches):
+            deps.retrieve_top_k_args()
+        yield json.dumps({"chunk": "", "type": "END"})
+
+    monkeypatch.setattr(entrypoint, "run_turn", fake_run_turn)
+    monkeypatch.setattr(entrypoint, "build_model", lambda _: MagicMock())
+
+    async def drive():
+        async for _ in entrypoint.get_agentic_rag(
+            rag_type="CHAT_RAG_TOOL",
+            search_query=None,
+            datasource_ids=None,
+            after_key=None,
+            suggest_keyword=None,
+            suggestion_category_id=None,
+            jwt=None,
+            extra=None,
+            sort=None,
+            sort_after_key=None,
+            language=None,
+            search_text=QUERY,
+            chat_id=None,
+            user_id=None,
+            tenant_id="tenant-1",
+            retrieve_from_uploaded_documents=False,
+            chat_history=None,
+            timestamp=None,
+            chat_sequence_number=1,
+            rag_configuration=rag_configuration,
+            llm_configuration={},
+            guardrails_configuration={},
+            opensearch_host="http://os",
+            grpc_host_embedding="em:9000",
+            grpc_host_datasource="ds:9000",
+        ):
+            pass
+
+    asyncio.run(drive())
+
+
+def test_rerank_on_warns_once_per_turn(monkeypatch, caplog):
+    with caplog.at_level(logging.WARNING, logger="app"):
+        _turn(monkeypatch, {"rerank": True})
+
+    warnings = _rerank_warnings(caplog)
+    assert len(warnings) == 1
+    assert "tenant-1" in warnings[0].getMessage()
 
 
 def test_rerank_off_does_not_warn(monkeypatch, caplog):
     with caplog.at_level(logging.WARNING, logger="app"):
-        document_ids = _retrieve(monkeypatch, _deps({"rerank": False}))
+        _turn(monkeypatch, {"rerank": False})
 
-    assert document_ids == ["doc-0", "doc-1", "doc-2"]
     assert _rerank_warnings(caplog) == []
