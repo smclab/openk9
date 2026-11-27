@@ -33,6 +33,8 @@ RUN sed -i 's|/run/nginx.pid|/tmp/nginx.pid|' /etc/nginx/nginx.conf \
     && chmod -R g+rwX /var/cache/nginx /etc/nginx/conf.d /usr/share/nginx/html
 EXPOSE 8080
 USER 1001
+# La base slim dichiara /docker-entrypoint.sh ma non lo contiene.
+ENTRYPOINT []
 
 # Se ENV_HOST è fornito, compila il template col proxy. Altrimenti usa il config standard.
 # Entrambi i rami passano da envsubst: la CSP contiene ${AUTH_ORIGIN}, l'origin
