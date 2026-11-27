@@ -49,4 +49,6 @@ RUN rm /docker-entrypoint.d/10-listen-on-ipv6-by-default.sh \
 COPY ./js-packages/talk-to/nginx.conf /etc/nginx/conf.d/default.conf
 EXPOSE 8080
 USER 1001
+# The slim nginx base declares /docker-entrypoint.sh but does not ship it.
+ENTRYPOINT []
 CMD ["nginx", "-g", "daemon off;"]
