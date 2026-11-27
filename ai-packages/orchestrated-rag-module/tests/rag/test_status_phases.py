@@ -307,3 +307,93 @@ def test_a_repair_publishes_evaluating_once(monkeypatch):
 
     assert verdetti == []
     assert fasi == ["evaluating"]
+
+
+# --------------------------------------------------------------------------- #
+# retriever: «retrieving» esce quando la ricerca parte                         #
+# --------------------------------------------------------------------------- #
+def _discovery_model():
+    """Discovery che cerca una volta e poi seleziona ``d1``."""
+    from pydantic_ai.messages import ModelResponse, ToolCallPart, ToolReturnPart
+    from pydantic_ai.models.function import AgentInfo, FunctionModel
+
+    def model(messages, info: AgentInfo) -> ModelResponse:
+        if isinstance(messages[-1].parts[-1], ToolReturnPart):
+            selection = next(t for t in info.output_tools if "Selection" in t.name)
+            return ModelResponse(parts=[ToolCallPart(selection.name, {"document_ids": ["d1"]})])
+        return ModelResponse(parts=[ToolCallPart("retriever", {"question": "q"})])
+
+    return FunctionModel(model)
+
+
+def test_retrieving_reaches_the_reader_before_the_search_ends():
+    """Scenario: «retrieving» arriva quando la ricerca parte.
+
+    La ricerca e' sincrona e lenta, come quella su OpenSearch: chi legge la coda (il relay
+    dell'entrypoint) deve ricevere la fase mentre la ricerca e' ancora in corso. Pubblicata dal
+    thread della ricerca, la fase restava nella coda finche' il loop non si svegliava per altro,
+    cioe' a ricerca finita.
+    """
+    import time
+
+    from app.rag.agentic import discovery
+    from app.rag.agentic.contracts import SubAgentRequest
+
+    ricerca = {"finita": False}
+
+    def slow_retrieve(**_):
+        time.sleep(0.3)
+        ricerca["finita"] = True
+        return [{"document_id": "d1", "content": "testo"}]
+
+    async def scenario():
+        coda: asyncio.Queue = asyncio.Queue()
+        deps = _deps()
+        deps.retrieve_fn = slow_retrieve
+        deps.status_sink = coda.put_nowait  # come l'entrypoint
+        ricevuta = {}
+
+        async def leggi():
+            ricevuta["fase"] = await coda.get()
+            ricevuta["ricerca_finita"] = ricerca["finita"]
+
+        lettore = asyncio.ensure_future(leggi())
+        await discovery.run_discovery(
+            request=SubAgentRequest(question="q"), deps=deps, model=_discovery_model()
+        )
+        await lettore
+        return ricevuta
+
+    assert asyncio.run(scenario()) == {"fase": "retrieving", "ricerca_finita": False}
+
+
+def test_parallel_searches_publish_phases_from_the_loop_thread():
+    """Con le ricerche in parallelo ``emitted_phases`` non va scritto da piu' thread insieme:
+    ``emit_status`` gira nel thread del loop, le ricerche in un thread a parte."""
+    import threading
+
+    from app.rag.agentic import discovery
+    from app.rag.agentic.contracts import SubAgentRequest
+
+    thread_delle_fasi = []
+    thread_delle_ricerche = []
+
+    def retrieve(**_):
+        thread_delle_ricerche.append(threading.current_thread())
+        return [{"document_id": "d1", "content": "testo"}]
+
+    deps = _deps()
+    deps.retrieve_fn = retrieve
+    deps.status_sink = lambda fase: thread_delle_fasi.append(threading.current_thread())
+
+    asyncio.run(
+        discovery.run_parallel_discovery(
+            requests=[SubAgentRequest(question=f"q{i}") for i in range(3)],
+            deps=deps,
+            model=_discovery_model(),
+        )
+    )
+
+    assert thread_delle_fasi == [threading.main_thread()]
+    assert len(thread_delle_ricerche) == 3
+    assert threading.main_thread() not in thread_delle_ricerche

@@ -165,8 +165,11 @@ def _build_discovery_agent(model, store: _CandidateStore, deps: AgenticDeps) -> 
     )
 
     @agent.tool
-    def retriever(ctx: RunContext[AgenticDeps], request: RetrieveRequest) -> list[dict] | str:
+    async def retriever(ctx: RunContext[AgenticDeps], request: RetrieveRequest) -> list[dict] | str:
         """Recupera documenti candidati da OpenSearch. Ritorna [{document_id, content_preview}]."""
+        # Il tool e' async perche' ``emit_status`` giri nel loop: da un thread la fase entrava
+        # nella coda degli eventi senza svegliare il loop, e usciva a ricerca finita. La ricerca,
+        # sincrona, va in un thread; ``store`` ed ``emitted_phases`` si toccano solo nel loop.
         if store.searches >= MAX_RETRIEVER_CALLS:
             logger.debug(f"[discovery] tool=retriever tetto di {MAX_RETRIEVER_CALLS} ricerche raggiunto")
             return SEARCH_LIMIT_REACHED
@@ -181,7 +184,8 @@ def _build_discovery_agent(model, store: _CandidateStore, deps: AgenticDeps) -> 
         ctx.deps.emit_status("retrieving")
         filter_domains = resolve_filter_domains(ctx.deps, domains)
         # NB: top_k/range/chunk_window vengono da RAGConfiguration, non dall'LLM
-        records = ctx.deps.retrieve_fn(
+        records = await asyncio.to_thread(
+            ctx.deps.retrieve_fn,
             query=request.question,
             search_text=request.question,
             tenant_id=ctx.deps.tenant_id,
