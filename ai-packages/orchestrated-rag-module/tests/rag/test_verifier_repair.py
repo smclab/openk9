@@ -29,7 +29,9 @@ riprove esaurite l'utente riceveva un errore. Qui:
 """
 
 import asyncio
+import logging
 
+import pytest
 from pydantic_ai.messages import ModelResponse, RetryPromptPart, ToolCallPart
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 from pydantic_ai.models.test import TestModel
@@ -161,6 +163,40 @@ def test_exhausted_retries_return_the_last_answer(monkeypatch):
     output, _ = _run_with_failing_verifier(monkeypatch, attempts=2)
 
     assert output.message == "risposta 2"
+
+
+# --------------------------------------------------------------------------- #
+# Guasto del Verifier                                                          #
+# --------------------------------------------------------------------------- #
+def _run_with_verifier(monkeypatch, verify):
+    monkeypatch.setattr(orchestrator.verifier, "verify", verify)
+    deps = _deps(enable_verifier=True)
+    output, _, _ = asyncio.run(
+        orchestrator.run_orchestrator(
+            question="q", deps=deps, model=FunctionModel(lambda _, info: _final(info, "risposta"))
+        )
+    )
+    return output
+
+
+def test_a_verifier_failure_returns_the_answer_and_logs_the_traceback(monkeypatch, caplog):
+    async def times_out(**_):
+        raise TimeoutError("verifier timeout")
+
+    with caplog.at_level(logging.WARNING, logger="app"):
+        output = _run_with_verifier(monkeypatch, times_out)
+
+    assert output.message == "risposta"
+    warning = next(r for r in caplog.records if r.levelno == logging.WARNING)
+    assert warning.exc_info and isinstance(warning.exc_info[1], TimeoutError)
+
+
+def test_a_cancelled_request_still_stops_the_turn(monkeypatch):
+    async def cancelled(**_):
+        raise asyncio.CancelledError()
+
+    with pytest.raises(asyncio.CancelledError):
+        _run_with_verifier(monkeypatch, cancelled)
 
 
 # --------------------------------------------------------------------------- #

@@ -406,15 +406,22 @@ def build_orchestrator(
 
 async def _verified(ctx: RunContext[AgenticDeps], output: OrchestratorOutput, verifier_model):
     """Gate finale: Verifier → ModelRetry con le istruzioni di riparazione (self-correction).
-    A riprove esaurite restituisce l'ultima risposta: l'esito resta nel log."""
+    A riprove esaurite o a Verifier guasto restituisce l'ultima risposta: l'esito resta nel log."""
     # non verificare gli esiti non-ok (unanswerable/error passano)
     if output.status != "ok":
         return output
     # la risposta e' gia' scritta: da qui in poi l'utente aspetta il giudizio
     ctx.deps.emit_status("evaluating")
-    verdict = await verifier.verify(
-        output=output, deps=ctx.deps, usage=ctx.usage, model=verifier_model
-    )
+    try:
+        verdict = await verifier.verify(
+            output=output, deps=ctx.deps, usage=ctx.usage, model=verifier_model
+        )
+    except Exception:
+        # un guasto del Verifier non deve far perdere la risposta: esce non verificata
+        logger.warning(
+            "[orchestrator] verifier: guasto, risposta non verificata restituita", exc_info=True
+        )
+        return output
     if not isinstance(verdict, VerificationFailed):
         return output
     if ctx.retry >= ctx.max_retries:
