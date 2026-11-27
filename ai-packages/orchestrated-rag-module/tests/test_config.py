@@ -53,7 +53,6 @@ def test_optional_variables_fall_back_to_their_defaults():
     assert settings.opensearch_host is None
     assert settings.grpc_datasource_host is None
     assert settings.grpc_embedding_module_host is None
-    assert settings.reranker_api_url is None
     assert settings.schedule is False
     assert settings.cron_expression == "0 0 0 ? * * *"
     assert settings.interval_in_days == 180

@@ -72,7 +72,6 @@ ORIGINS = settings.origins
 OPENSEARCH_HOST = settings.opensearch_host
 GRPC_DATASOURCE_HOST = settings.grpc_datasource_host
 GRPC_EMBEDDING_MODULE_HOST = settings.grpc_embedding_module_host
-RERANKER_API_URL = settings.reranker_api_url
 SCHEDULE = settings.schedule
 CRON_EXPRESSION = settings.cron_expression
 INTERVAL_IN_DAYS = settings.interval_in_days

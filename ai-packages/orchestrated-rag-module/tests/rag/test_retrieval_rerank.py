@@ -15,36 +15,33 @@
 # along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #
 
-"""Reranking of the retrieved documents.
+"""The rerank flag of the RAG configuration (#2770).
 
-With rerank on, OpenSearchRetriever sends the retrieved documents to the
-reranker and returns them in the order it gives back.
+The URL of the reranker never reached the module, so with the flag on the
+search failed. The reranker is gone: the flag is ignored, and a warning says so.
 """
 
-from unittest.mock import MagicMock, patch
+import logging
+from unittest.mock import MagicMock
 
-from app.rag.agentic import retrieval as retriever_module
-from tests.rag.retriever_adapter import OpenSearchRetriever
+from app.rag.agentic import retrieval
+from app.rag.agentic.deps import AgenticDeps
 
 QUERY = "zephyr"
-RERANKER_URL = "http://reranker:8000/rerank"
 
 
-def _retriever(rerank):
-    return OpenSearchRetriever(
-        search_text=QUERY,
-        range_values=[0, 5],
-        tenant_id="tenant-1",
-        context_window=100_000,
-        retrieve_type="TEXT",
-        rerank=rerank,
-        reranker_api_url=RERANKER_URL,
+def _deps(rag_configuration):
+    return AgenticDeps(
+        rag_configuration=rag_configuration,
+        llm_configuration={"context_window": 100_000, "retrieve_type": "TEXT"},
         opensearch_host="http://localhost:9200",
-        grpc_host="localhost:50051",
+        grpc_host_datasource="localhost:50051",
+        grpc_host_embedding="localhost:50052",
+        tenant_id="tenant-1",
     )
 
 
-def _run(retriever, reranked_ids):
+def _retrieve(monkeypatch, deps):
     client = MagicMock()
     client.search.return_value = {
         "hits": {
@@ -60,44 +57,43 @@ def _run(retriever, reranked_ids):
             ]
         }
     }
-    query_data = {"query": b"{}", "index_name": ["test-index"], "query_parameters": {}}
-    reranker = MagicMock()
-    reranker.return_value.json.return_value = {
-        "context": [{"document_id": document_id} for document_id in reranked_ids]
-    }
+    monkeypatch.setattr(retrieval, "get_opensearch_client", lambda *_, **__: client)
+    monkeypatch.setattr(
+        retrieval,
+        "query_parser",
+        lambda **_: {"query": b"{}", "index_name": ["test-index"], "query_parameters": {}},
+    )
 
-    with patch.object(
-        retriever_module, "get_opensearch_client", return_value=client
-    ), patch.object(
-        retriever_module, "query_parser", return_value=query_data
-    ), patch.object(
-        retriever_module.requests, "get", reranker
-    ):
-        documents = retriever.invoke(QUERY)
-
-    return [document.metadata["document_id"] for document in documents], reranker
-
-
-def test_documents_come_back_in_the_reranker_order():
-    document_ids, reranker = _run(_retriever(True), ["doc-2", "doc-0", "doc-1"])
-
-    assert document_ids == ["doc-2", "doc-0", "doc-1"]
-    assert reranker.call_args.args == (RERANKER_URL,)
-    assert reranker.call_args.kwargs["json"] == {
-        "query": QUERY,
-        "context": [
-            {"document_id": "doc-0", "content": "content 0"},
-            {"document_id": "doc-1", "content": "content 1"},
-            {"document_id": "doc-2", "content": "content 2"},
-        ],
-        "limit": 3,
-        "threshold": 0,
-        "max_length": 512,
-    }
+    documents = retrieval.retrieve_documents(
+        query=QUERY,
+        search_text=QUERY,
+        tenant_id=deps.tenant_id,
+        opensearch_host=deps.opensearch_host,
+        grpc_host=deps.grpc_host_datasource,
+        **deps.retrieve_top_k_args(),
+    )
+    return [document["document_id"] for document in documents]
 
 
-def test_reranker_is_not_called_when_rerank_is_off():
-    document_ids, reranker = _run(_retriever(False), [])
+def _rerank_warnings(caplog):
+    return [
+        record
+        for record in caplog.records
+        if record.levelno == logging.WARNING and "rerank" in record.getMessage()
+    ]
 
-    reranker.assert_not_called()
+
+def test_rerank_on_searches_without_a_reranker_and_warns(monkeypatch, caplog):
+    with caplog.at_level(logging.WARNING, logger="app"):
+        document_ids = _retrieve(monkeypatch, _deps({"rerank": True}))
+
     assert document_ids == ["doc-0", "doc-1", "doc-2"]
+    assert len(_rerank_warnings(caplog)) == 1
+
+
+def test_rerank_off_does_not_warn(monkeypatch, caplog):
+    with caplog.at_level(logging.WARNING, logger="app"):
+        document_ids = _retrieve(monkeypatch, _deps({"rerank": False}))
+
+    assert document_ids == ["doc-0", "doc-1", "doc-2"]
+    assert _rerank_warnings(caplog) == []

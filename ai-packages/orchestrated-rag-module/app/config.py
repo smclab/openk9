@@ -61,7 +61,6 @@ class Settings(BaseSettings):
     opensearch_host: str | None = None
     grpc_datasource_host: str | None = None
     grpc_embedding_module_host: str | None = None
-    reranker_api_url: str | None = None
     schedule: bool = False
     cron_expression: str = "0 0 0 ? * * *"
     interval_in_days: int = Field(180, gt=0)

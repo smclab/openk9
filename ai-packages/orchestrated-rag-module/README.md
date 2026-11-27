@@ -98,8 +98,7 @@ there, `retrieve_citations` is a field of the LLM configuration, not of the
 RAG configuration: it turns on together the `[n]` markers, the `SOURCES`
 event and the quotes on the `DOCUMENT` events. With it off the answer has no
 marker and the `DOCUMENT` events are the documents the orchestrator declares
-it used, with no `ordinal`. `rerank` is read but does not work yet, here
-as in `agentic-rag-module`: the URL of the reranker never reaches the search. One difference on the output guardrail: the answer streams in
+it used, with no `ordinal`. One difference on the output guardrail: the answer streams in
 pieces of 40 characters rather than in the tokens of the provider, so the same
 `output_guardrail_chunk_interval` checks about ten times less often; lower it
 to keep the frequency.

@@ -29,6 +29,9 @@ from typing import Any, Callable, Optional
 from pydantic_ai.usage import RunUsage
 
 from app.rag.agentic import retrieval
+from app.utils.logger import get_logger, log_context
+
+logger = get_logger(__name__)
 
 
 @dataclass
@@ -110,6 +113,12 @@ class AgenticDeps:
     def retrieve_top_k_args(self) -> dict:
         """Parametri di retrieval derivati da RAGConfiguration (NON scelti dall'LLM)."""
         cfg = self.rag_configuration
+        # il modulo non ha un reranker (#2770): il flag resta nella RAGConfiguration del core
+        if cfg.get("rerank"):
+            logger.warning(
+                "[retrieval] rerank is on in the RAG configuration but this module does "
+                f"not use it {log_context(tenant_id=self.tenant_id)}"
+            )
         return {
             # retrieve_type viene dal Bucket via GetLLMConfigurations (KNN/HYBRID/TEXT), non
             # dalla RAGConfiguration: leggerlo da cfg forzava sempre il fallback HYBRID.
@@ -122,8 +131,6 @@ class AgenticDeps:
             # ``or []`` e non un default di get(): la chiave c'e' sempre, ma il protobuf
             # restituisce lista vuota quando il campo non e' valorizzato.
             "range_values": cfg.get("range_values") or [],
-            "rerank": cfg.get("rerank", False),
-            "reranker_api_url": cfg.get("reranker_api_url", ""),
             "chunk_window": cfg.get("chunk_window", 0),
             "metadata": cfg.get("metadata"),
             "score_threshold": cfg.get("score_threshold"),

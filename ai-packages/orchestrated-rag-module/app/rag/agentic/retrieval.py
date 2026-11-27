@@ -28,8 +28,6 @@ which is what makes the agents testable without OpenSearch.
 import logging
 from typing import Optional
 
-import requests
-
 from app.external_services.grpc.grpc_client import query_parser
 from app.rag.chunk_window import get_context_window_merged
 from app.utils.embedding import query_embedding
@@ -128,8 +126,6 @@ def retrieve_documents(
     context_window: int,
     range_values: list,
     search_query: Optional[list] = None,
-    rerank: bool = False,
-    reranker_api_url: str = "",
     chunk_window: int = 0,
     after_key: Optional[str] = None,
     suggest_keyword: Optional[str] = None,
@@ -150,7 +146,7 @@ def retrieve_documents(
     Search OpenSearch for ``query`` and return the chunks that fit the context.
 
     :param query: The text to search, when ``search_query`` is empty.
-    :param search_text: The question of the user, sent to the reranker.
+    :param search_text: The question of the user; the search does not use it.
     :param search_query: The search tokens of the request; without them the
         query is a single token of type ``retrieve_type`` on ``query``.
     :param domains: The domains of the intent detection. They become a filter
@@ -303,25 +299,6 @@ def retrieve_documents(
             f"[opensearch_query] {empty_chunks} chunk without chunkText nor rawContent: "
             "rawContent is not a field of their document type, or it is excluded"
         )
-
-    if rerank:
-        documents_to_rerank = [
-            {"document_id": doc.get("document_id"), "content": doc.get("content")}
-            for doc in documents
-        ]
-        response = requests.get(
-            reranker_api_url,
-            json={
-                "query": search_text,
-                "context": documents_to_rerank,
-                "limit": len(documents_to_rerank),
-                "threshold": 0,
-                "max_length": 512,
-            },
-            timeout=None,
-        )
-        reranked_ids = [doc["document_id"] for doc in response.json()["context"]]
-        documents = sorted(documents, key=lambda doc: reranked_ids.index(doc["document_id"]))
 
     # only the vectorial retrieve types carry the per-chunk metadata the merge
     # needs
