@@ -215,7 +215,8 @@ async def media_only_turn(
     context = log_context(tenant_id=deps.tenant_id, user_id=deps.user_id, chat_id=deps.chat_id)
     logger.info(f"[media_only] guardrail, intent detection and orchestrator skipped {context}")
     yield streaming.status_event("retrieving")
-    records = deps.retrieve_fn(
+    records = await asyncio.to_thread(
+        deps.retrieve_fn,
         query="",
         search_text="",
         tenant_id=deps.tenant_id,
@@ -312,8 +313,12 @@ async def run_turn(
             yield json.dumps({"chunk": "", "type": "END"})
             return
 
+    # The synchronous calls of the turn (OpenSearch, gRPC) run in a thread: on the event loop
+    # they would stop every other request of the process until they return.
     message_history = (
-        store.load_message_history(chat_id) if chat_sequence_number > 1 else []
+        await asyncio.to_thread(store.load_message_history, chat_id)
+        if chat_sequence_number > 1
+        else []
     )
     guard = output_guardrail_options(guardrails_configuration, search_text=search_text, deps=deps)
 
@@ -329,7 +334,8 @@ async def run_turn(
             answer=output.message,
             usage=deps.usage,
         )
-        store.save_turn(
+        await asyncio.to_thread(
+            store.save_turn,
             chat_id=chat_id,
             chat_sequence_number=chat_sequence_number,
             original_query=search_text,
@@ -549,8 +555,10 @@ async def get_agentic_rag(
                 user_id=user_id,
                 chat_id=chat_id,
                 grpc_host_embedding=grpc_host_embedding,
-                embedding_model_configuration=get_embedding_model_configuration(
-                    grpc_host=grpc_host_datasource, tenant_id=tenant_id
+                embedding_model_configuration=await asyncio.to_thread(
+                    get_embedding_model_configuration,
+                    grpc_host=grpc_host_datasource,
+                    tenant_id=tenant_id,
                 ),
             )
 

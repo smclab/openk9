@@ -261,7 +261,9 @@ async def rag_generate(
         else None
     )
 
-    configurations = get_configurations(
+    # gRPC is synchronous: in a thread, so the other requests go on meanwhile
+    configurations = await asyncio.to_thread(
+        get_configurations,
         rag_type=rag_type,
         grpc_host=GRPC_DATASOURCE_HOST,
         tenant_id=tenant_id,
@@ -430,7 +432,9 @@ async def rag_chat(
         decoded_token = decode_token(token)
         user_id = decoded_token[USER_ID_KEY]
 
-    configurations = get_configurations(
+    # gRPC is synchronous: in a thread, so the other requests go on meanwhile
+    configurations = await asyncio.to_thread(
+        get_configurations,
         rag_type=rag_type,
         grpc_host=GRPC_DATASOURCE_HOST,
         tenant_id=tenant_id,
@@ -596,7 +600,9 @@ async def rag_chat_tool(
         decoded_token = decode_token(token)
         user_id = decoded_token[USER_ID_KEY]
 
-    configurations = get_configurations(
+    # gRPC is synchronous: in a thread, so the other requests go on meanwhile
+    configurations = await asyncio.to_thread(
+        get_configurations,
         rag_type=rag_type,
         grpc_host=GRPC_DATASOURCE_HOST,
         tenant_id=tenant_id,

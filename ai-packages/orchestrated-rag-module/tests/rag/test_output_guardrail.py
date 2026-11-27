@@ -126,7 +126,7 @@ def test_each_output_provider_gets_its_own_configuration(monkeypatch):
         seen["bedrock"] = (config, instruction)
         return "NONE"
 
-    def fake_armor(config, text, *, response=False):
+    async def fake_armor(config, text, *, response=False):
         seen["armor"] = (config, response)
         return "NONE"
 
@@ -175,7 +175,8 @@ def test_model_armor_sanitizes_the_model_response(monkeypatch):
     monkeypatch.setitem(sys.modules, "google.cloud.modelarmor_v1", module)
 
     config = {"region": "eu", "project_id": "p", "template_id": "t"}
-    assert guardrails.check_model_armor(config, "testo", response=True) == guardrails.UNSAFE
+    verdict = asyncio.run(guardrails.check_model_armor(config, "testo", response=True))
+    assert verdict == guardrails.UNSAFE
     request = client.sanitize_model_response.call_args.kwargs["request"]
     assert request["model_response_data"] == {"text": "testo"}
     client.sanitize_user_prompt.assert_not_called()

@@ -31,6 +31,7 @@ tenant without domains or without domain documents has nothing to detect:
 neither the embedding nor the model is paid for.
 """
 
+import asyncio
 from typing import List, Optional
 
 from pydantic import BaseModel, Field, field_validator
@@ -145,18 +146,25 @@ async def detect_domains(*, query: str, deps: AgenticDeps) -> tuple[list[str], l
         return [], []
 
     index = f"{deps.tenant_id}-domain-documents-index"
-    if not retrieval.get_domains(opensearch_host=deps.opensearch_host, index=index):
+    # OpenSearch and the embedding service answer in a thread, off the event loop
+    if not await asyncio.to_thread(
+        retrieval.get_domains, opensearch_host=deps.opensearch_host, index=index
+    ):
         logger.info(f"[input_domain] domain=None source=no_domain_documents {context}")
         return [], []
 
     configured = [d["name"] for d in intent_domains]
     threshold = deps.rag_configuration.get("domain_threshold")
-    documents = retrieval.retrieve_domain_documents(
+    embedding_model_configuration = await asyncio.to_thread(
+        get_embedding_model_configuration,
+        grpc_host=deps.grpc_host_datasource,
+        tenant_id=deps.tenant_id,
+    )
+    documents = await asyncio.to_thread(
+        retrieval.retrieve_domain_documents,
         opensearch_host=deps.opensearch_host,
         grpc_host_embedding=deps.grpc_host_embedding,
-        embedding_model_configuration=get_embedding_model_configuration(
-            grpc_host=deps.grpc_host_datasource, tenant_id=deps.tenant_id
-        ),
+        embedding_model_configuration=embedding_model_configuration,
         index=index,
         search_text=query,
     )

@@ -175,7 +175,7 @@ def _model_armor(monkeypatch, *, match_found):
 def test_model_armor_sanitizes_the_user_prompt(monkeypatch, match_found, expected):
     module, client = _model_armor(monkeypatch, match_found=match_found)
 
-    assert check_model_armor(MODEL_ARMOR_CONFIG, "text") == expected
+    assert asyncio.run(check_model_armor(MODEL_ARMOR_CONFIG, "text")) == expected
     request = client.sanitize_user_prompt.call_args.kwargs["request"]
     assert request["name"] == "projects/proj/locations/europe-west1/templates/tmpl"
     assert request["user_prompt_data"] == {"text": "text"}
@@ -190,7 +190,11 @@ def test_model_armor_saves_the_credentials_of_the_tenant(monkeypatch):
     saved = MagicMock()
     monkeypatch.setattr(sys.modules["app.utils.llm"], "save_google_application_credentials", saved)
 
-    check_model_armor({**MODEL_ARMOR_CONFIG, "google_credentials": {"client_id": "cid"}}, "text")
+    asyncio.run(
+        check_model_armor(
+            {**MODEL_ARMOR_CONFIG, "google_credentials": {"client_id": "cid"}}, "text"
+        )
+    )
 
     saved.assert_called_once_with({"client_id": "cid"})
 
@@ -205,10 +209,11 @@ def test_each_provider_gets_its_own_configuration(monkeypatch):
         seen["aws_bedrock"] = (config, instruction)
         return SAFE
 
+    async def fake_armor(config, text):
+        return seen.setdefault("armor", config)
+
     monkeypatch.setattr(guardrails, "check_bedrock", fake_bedrock)
-    monkeypatch.setattr(
-        guardrails, "check_model_armor", lambda config, text: seen.setdefault("armor", config)
-    )
+    monkeypatch.setattr(guardrails, "check_model_armor", fake_armor)
     monkeypatch.setattr(
         guardrails,
         "check_openai_moderation",

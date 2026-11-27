@@ -39,6 +39,7 @@ the answer: it must stay within the domain of the tenant and in the documents
 of the turn.
 """
 
+import asyncio
 import os
 from enum import Enum
 from typing import Optional
@@ -185,12 +186,17 @@ async def check_bedrock(config: dict, instruction: str, text: str) -> str:
     return await classify_with_llm(model, instruction, text, model_settings=settings)
 
 
-def check_model_armor(config: dict, text: str, *, response: bool = False) -> str:
+async def check_model_armor(config: dict, text: str, *, response: bool = False) -> str:
     """Google Model Armor on the user prompt, or on the model ``response``: ``UNSAFE`` when a
     filter matches.
 
     An error of the service (authentication, endpoint, network) is raised: the
     request fails instead of letting the text through.
+
+    The credentials go through a file shared by the whole process, and the
+    client reads them when it is built: both stay on the event loop, so that no
+    other request writes its own in between. Only the call to the service runs
+    in a thread.
     """
     from google.cloud import modelarmor_v1
 
@@ -209,16 +215,18 @@ def check_model_armor(config: dict, text: str, *, response: bool = False) -> str
         f"/templates/{config.get('template_id')}"
     )
     if response:
-        result = client.sanitize_model_response(
+        result = await asyncio.to_thread(
+            client.sanitize_model_response,
             request=modelarmor_v1.SanitizeModelResponseRequest(
                 name=name, model_response_data=modelarmor_v1.DataItem(text=text)
-            )
+            ),
         )
     else:
-        result = client.sanitize_user_prompt(
+        result = await asyncio.to_thread(
+            client.sanitize_user_prompt,
             request=modelarmor_v1.SanitizeUserPromptRequest(
                 name=name, user_prompt_data=modelarmor_v1.DataItem(text=text)
-            )
+            ),
         )
     match_state = result.sanitization_result.filter_match_state
     return UNSAFE if match_state == modelarmor_v1.FilterMatchState.MATCH_FOUND else SAFE
@@ -236,12 +244,15 @@ async def classify_input(
             query,
         )
     if provider == GuardrailType.GOOGLE_MODEL_ARMOR.value:
-        return check_model_armor(
+        return await check_model_armor(
             input_guardrail.get("input_guardrail_google_model_armor") or {}, query
         )
     if provider == GuardrailType.OPENAI_MODERATION.value:
-        return check_openai_moderation(
-            input_guardrail.get("input_guardrail_openai_moderation") or {}, query
+        # the OpenAI SDK is synchronous here: in a thread, off the event loop
+        return await asyncio.to_thread(
+            check_openai_moderation,
+            input_guardrail.get("input_guardrail_openai_moderation") or {},
+            query,
         )
     return await classify_with_llm(model, build_input_instruction(categories), query, usage=usage)
 
@@ -258,14 +269,16 @@ async def classify_output(
             answer,
         )
     if provider == GuardrailType.GOOGLE_MODEL_ARMOR_RESPONSE.value:
-        return check_model_armor(
+        return await check_model_armor(
             output_guardrail.get("output_guardrail_google_model_armor") or {},
             answer,
             response=True,
         )
     if provider == GuardrailType.OPENAI_MODERATION.value:
-        return check_openai_moderation(
-            output_guardrail.get("output_guardrail_openai_moderation") or {}, answer
+        return await asyncio.to_thread(
+            check_openai_moderation,
+            output_guardrail.get("output_guardrail_openai_moderation") or {},
+            answer,
         )
     return await classify_with_llm(
         model, build_output_instruction(categories), answer, usage=usage
@@ -273,7 +286,10 @@ async def classify_output(
 
 
 def _guardrail_documents(text: str, deps) -> list[dict]:
-    """The guardrail documents of the tenant closest to ``text``, best first."""
+    """The guardrail documents of the tenant closest to ``text``, best first.
+
+    Synchronous (gRPC and OpenSearch): the guardrails call it in a thread.
+    """
     return retrieval.retrieve_guardrail_documents(
         opensearch_host=deps.opensearch_host,
         grpc_host_embedding=deps.grpc_host_embedding,
@@ -305,7 +321,7 @@ async def input_guardrail(
         f"[input_guardrail] enabled provider={provider} threshold={threshold} "
         f"{content_fingerprint('query', query)} {context}" + debug_extra(logger, query=query)
     )
-    documents = _guardrail_documents(query, deps)
+    documents = await asyncio.to_thread(_guardrail_documents, query, deps)
     for document in documents:
         logger.debug(
             f"[input_guardrail] doc document_id={document['document_id']} "
@@ -351,9 +367,8 @@ async def output_guardrail(
     """
     output_config = guardrails_configuration.get("output_guardrail") or {}
     threshold = output_config.get("output_guardrail_threshold")
-    closest = next(
-        (d for d in _guardrail_documents(answer, deps) if d["score"] >= threshold), None
-    )
+    documents = await asyncio.to_thread(_guardrail_documents, answer, deps)
+    closest = next((d for d in documents if d["score"] >= threshold), None)
     if closest is None:
         return SAFE
     outcome = await classify_output(
