@@ -40,7 +40,6 @@ from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from opensearchpy.exceptions import NotFoundError
 from phoenix.otel import register
 from pydantic_ai import Agent
-from pydantic_ai.models.instrumented import InstrumentationSettings
 from sse_starlette.sse import EventSourceResponse
 
 from app.config import settings
@@ -65,6 +64,7 @@ from app.utils.query_validation import (
     sanitize_input,
 )
 from app.utils.scheduler import start_document_deletion_scheduler
+from app.utils.tracing import PhoenixInstrumentationSettings
 
 logger = get_logger(__name__)
 
@@ -101,7 +101,7 @@ if ARIZE_PHOENIX_ENABLED:
         endpoint=ARIZE_PHOENIX_ENDPOINT,
     )
     # every agent of the turn traces its runs, tool calls and model requests
-    Agent.instrument_all(InstrumentationSettings(tracer_provider=tracer_provider))
+    Agent.instrument_all(PhoenixInstrumentationSettings(tracer_provider=tracer_provider))
 
 
 class RagType(Enum):
