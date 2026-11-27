@@ -40,6 +40,19 @@ says which provider cannot call tools. An endpoint with tool calling and an
 OpenAI-compatible API works through the `openai` provider. With `bypass_rag`
 the orchestrator has no tools, and `hugging-face-custom` answers.
 
+### Questions with an image
+
+A question can carry an image (`media`), with or without text. Images work
+only on a bucket with vector search (`retrieve_type` KNN): every search of the
+turn carries the image, with the text when there is one. An image alone skips
+the input guardrail, the intent detection and the orchestrator, and the answer
+sums up the text of the documents found.
+
+On a bucket with hybrid or text search the core does not search images, and
+refuses the query: the turn ends with an `ERROR` event whose `message` asks to
+ask the question without the image. The technical reason of the core stays in
+the log of the module.
+
 ## SSE events
 
 Each event is a JSON object with a `chunk` and a `type`.
