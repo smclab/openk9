@@ -27,6 +27,7 @@
 
 import asyncio
 import json
+import logging
 from unittest.mock import MagicMock
 
 import pytest
@@ -139,6 +140,20 @@ def test_caller_rejection_carries_its_reason(monkeypatch):
     assert events == [
         {"chunk": "Unexpected error", "type": "ERROR", "message": "Unsupported media type"}
     ]
+
+
+def test_unexpected_error_logged_with_stack(monkeypatch, caplog):
+    """Il log di un turno fallito riporta il messaggio, il contesto del turno e lo stack."""
+    with caplog.at_level(logging.ERROR, logger="app.rag.agentic.entrypoint"):
+        events = _events(monkeypatch, RuntimeError("connection refused"))
+
+    (record,) = [r for r in caplog.records if r.getMessage().startswith("Unexpected error")]
+    assert "connection refused" in record.getMessage()
+    assert "tenant_id=tenant-1" in record.getMessage()
+    assert record.exc_info is not None
+    assert "failing_run" in caplog.text  # il frame che ha sollevato
+    # lo stack resta nel log: il frontend riceve lo stesso testo opaco
+    assert events == [{"chunk": "Unexpected error", "type": "ERROR"}]
 
 
 # --- error_event (copia del modulo) ---------------------------------------------

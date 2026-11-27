@@ -582,7 +582,7 @@ async def get_agentic_rag(
             # a refused request, not a fault of the module
             logger.warning(f"[request] refused: {e.detail} {context}")
         else:
-            logger.error(f"Unexpected error: {e} {context}")
+            logger.exception(f"Unexpected error: {e} {context}")
         outcome = "ERROR"
         detail = str(e).lower()
         if any(marker in detail for marker in CONTENT_POLICY_MARKERS):
