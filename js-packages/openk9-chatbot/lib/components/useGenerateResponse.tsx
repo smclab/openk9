@@ -39,13 +39,13 @@ export interface Message {
  * Which RAG endpoint answers the conversation. The two values are the path
  * segments themselves: `/api/rag/chat` and `/api/rag/chat-tool`.
  *
- * `chat-tool` lets the agent decide whether to consult the knowledge base
- * before answering, `chat` always goes through retrieval. Both take the same
- * request body and emit the same stream events, so only the url changes.
+ * `"chat-tool"` is deprecated: the backend keeps `/api/rag/chat-tool` only as
+ * an alias that answers as `/api/rag/chat`, and the value goes away together
+ * with it. Use `"chat"`.
  */
 export type RagMode = "chat" | "chat-tool";
 
-export const DEFAULT_RAG_MODE: RagMode = "chat-tool";
+export const DEFAULT_RAG_MODE: RagMode = "chat";
 
 const useGenerateResponse = ({
   initialMessages,

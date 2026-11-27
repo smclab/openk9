@@ -362,8 +362,7 @@ export function OpenK9Client({
       searchQuery: GenerateRequest;
       controller: AbortController;
     }) {
-      const url = "/api/rag/generate";
-      const data = await authFetch(url, {
+      const data = await authFetch(CHAT_TOOL_ENDPOINT, {
         method: "POST",
         headers: {
           accept: "application/json",
@@ -399,7 +398,7 @@ export function OpenK9Client({
     async generateResponse<E>(
       searchRequest: GenerateRequest,
     ): Promise<unknown> {
-      const response = await authFetch(`/api/rag/generate`, {
+      const response = await authFetch(CHAT_TOOL_ENDPOINT, {
         method: "POST",
         body: JSON.stringify(searchRequest),
         headers: {
@@ -968,13 +967,18 @@ type SearchRequest = {
   includeObscured: boolean;
 };
 
+/**
+ * The generative widget's question: a chat request of one turn, without
+ * `chatId`, so the backend does not keep it in the user's chat history.
+ */
 export type GenerateRequest = {
   searchQuery: Array<SearchToken>;
-  range: [number, number];
   sort: SortField[];
   language: string;
   sortAfterKey: string;
   searchText: string;
+  chatSequenceNumber: 1;
+  timestamp: string;
 };
 
 type SearchResult<E> = {

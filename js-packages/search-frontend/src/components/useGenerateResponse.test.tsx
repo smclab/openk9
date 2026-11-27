@@ -18,7 +18,7 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import React from "react";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import i18n from "../i18n";
-import { OpenK9ClientContext } from "./client";
+import { OpenK9ClientContext, SearchToken } from "./client";
 import useGenerateResponse, { Message } from "./useGenerateResponse";
 
 type Client = NonNullable<React.ContextType<typeof OpenK9ClientContext>>;
@@ -42,14 +42,17 @@ function renderGenerate(getGenerateResponse: GetGenerateResponse) {
 
 type View = ReturnType<typeof renderGenerate>;
 
-function startGenerate(view: View, question = "Chi ha acquisito SMC") {
+function startGenerate(
+  view: View,
+  question = "Chi ha acquisito SMC",
+  searchQuery: SearchToken[] = [],
+) {
   return view.result.current.generateResponse(
     question,
-    [],
+    searchQuery,
     "it_IT",
     "",
     undefined,
-    [0, 10],
   );
 }
 
@@ -57,11 +60,11 @@ async function generate(view: View) {
   await act(() => startGenerate(view));
 }
 
-function sseEvent(event: Record<string, string>): string {
+function sseEvent(event: Record<string, unknown>): string {
   return `data: ${JSON.stringify(event)}\n\n`;
 }
 
-function sse(events: Array<Record<string, string>>): Response {
+function sse(events: Array<Record<string, unknown>>): Response {
   return new Response(events.map(sseEvent).join(""));
 }
 
@@ -92,7 +95,7 @@ describe("the generated answer", () => {
     expect(i18n.exists("generate-error")).toBe(true);
   });
 
-  test("shows an error when /api/rag/generate answers 500", async () => {
+  test("shows an error when /api/rag/chat answers 500", async () => {
     // an error body is never read as the stream, even when it looks like one
     const view = renderGenerate(
       vi.fn(
@@ -110,6 +113,65 @@ describe("the generated answer", () => {
       answer: generateError,
     });
     expect(view.result.current.isChatting).toBe(false);
+  });
+
+  test("asks one chat turn that stays out of the history, with the page filters", async () => {
+    const getGenerateResponse = vi.fn(async () =>
+      sse([{ type: "CHUNK", chunk: "Risposta" }, { type: "END" }]),
+    );
+    const view = renderGenerate(getGenerateResponse);
+    const filter = {
+      tokenType: "TEXT",
+      keywordKey: "category",
+      values: ["news"],
+      filter: true,
+    } as SearchToken;
+
+    await act(() => startGenerate(view, "Chi ha acquisito SMC", [filter]));
+
+    const [[{ searchQuery: body }]] = getGenerateResponse.mock
+      .calls as unknown as [[{ searchQuery: Record<string, unknown> }]];
+    expect(body).toMatchObject({
+      searchText: "Chi ha acquisito SMC",
+      language: "it_IT",
+      searchQuery: [filter],
+      chatSequenceNumber: 1,
+    });
+    expect(typeof body.timestamp).toBe("string");
+    expect(body).not.toHaveProperty("chatId");
+    expect(body).not.toHaveProperty("chatHistory");
+    expect(body).not.toHaveProperty("range");
+  });
+
+  test("keeps the sources the answer cites, each document once", async () => {
+    const document = {
+      title: "SMC acquisita",
+      url: "https://www.smc.it/news/1",
+      ordinal: 1,
+    };
+    const view = renderGenerate(
+      vi.fn(async () =>
+        sse([
+          {
+            type: "SOURCES",
+            chunk: [{ ordinal: 1, title: document.title, url: document.url }],
+          },
+          { type: "CHUNK", chunk: "SMC è stata acquisita [1]." },
+          { type: "DOCUMENT", chunk: document },
+          { type: "DOCUMENT", chunk: document },
+          { type: "END" },
+        ]),
+      ),
+    );
+
+    await generate(view);
+
+    expect(view.result.current.message).toMatchObject({
+      status: "END",
+      answer: "SMC è stata acquisita [1].",
+      citedSources: [{ ordinal: 1, title: document.title, url: document.url }],
+      sources: [document],
+    });
   });
 
   test("shows an error when the RAG service can't be reached", async () => {

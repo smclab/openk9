@@ -16,13 +16,13 @@
  */
 import i18n from "../i18n";
 
-/** RAG chat-tool endpoint shared by the chat response and refined-search calls */
-export const CHAT_TOOL_ENDPOINT = "/api/rag/chat-tool";
+/** RAG chat endpoint shared by the chat response, refined-search and generative widget calls */
+export const CHAT_TOOL_ENDPOINT = "/api/rag/chat";
 
 /**
  * A document cited by the RAG answer, as the `DOCUMENT` stream event describes
  * it. The event nests these fields under `chunk` (see `toChatSource` in
- * `useCopilotChat`); which of them are populated depends on the metadata
+ * `chatSources`); which of them are populated depends on the metadata
  * mapping configured on the tenant's RAG configuration, so all are optional.
  * `filename`/`file_extension` identify an uploaded document, which has no url.
  */

@@ -9,6 +9,7 @@ import {
   useOpenK9Client,
   useOptionalOpenK9Client,
 } from "./client";
+import { optionalString, sourceKey, toChatSource } from "./chatSources";
 import { Message } from "./useGenerateResponse";
 
 type SendArgs = {
@@ -38,61 +39,6 @@ type StreamEvent = {
   chunk?: unknown;
   message?: string;
 };
-
-function optionalString(value: unknown): string | undefined {
-  return typeof value === "string" && value.trim() !== "" ? value : undefined;
-}
-
-/**
- * Read the cited document out of a `DOCUMENT` event. The RAG modules nest it
- * under `chunk` - see `_stream_documents` in `agentic_rag.py` and the
- * `"type": "DOCUMENT"` yield in `rag-module/app/utils/llm.py` - so its fields
- * sit one level deeper than the event's own.
- */
-function toChatSource(chunk: unknown): ChatSource | null {
-  if (typeof chunk !== "object" || chunk === null) return null;
-  const fields = chunk as Record<string, unknown>;
-  const source: ChatSource = {
-    title: optionalString(fields.title),
-    url: optionalString(fields.url),
-    source: optionalString(fields.source),
-    filename: optionalString(fields.filename),
-    file_extension: optionalString(fields.file_extension),
-    // the number the answer marks this source with, and the passages it
-    // quoted from it: what turns a marker into a chip with evidence
-    ordinal: typeof fields.ordinal === "number" ? fields.ordinal : undefined,
-    // narrowed like the rest: an entry that is not an object carries no quote
-    citations: Array.isArray(fields.citations)
-      ? fields.citations.flatMap((citation: unknown) =>
-          typeof citation === "object" && citation !== null
-            ? [
-                {
-                  quote: optionalString(
-                    (citation as Record<string, unknown>).quote,
-                  ),
-                },
-              ]
-            : [],
-        )
-      : undefined,
-  };
-  return Object.values(source).some((value) => value !== undefined)
-    ? source
-    : null;
-}
-
-/**
- * What makes two citations the same document. The event carries no document id
- * (the RAG module strips it before yielding), so the url is the identity when
- * there is one, and the file name or the title otherwise.
- */
-function sourceKey(source: ChatSource): string | undefined {
-  if (source.url !== undefined) return source.url;
-  if (source.filename !== undefined) {
-    return source.filename + (source.file_extension ?? "");
-  }
-  return source.title;
-}
 
 function toHistoryEntry(turn: Turn, index: number): ChatHistoryEntry {
   return {

@@ -1,5 +1,8 @@
 import { useState, useEffect, useCallback } from "react";
-import { type CitedSource } from "../../../shared/inline-citations/inlineCitations";
+import {
+  type CitedSource,
+  parseSourcesEvent,
+} from "../../../shared/inline-citations/inlineCitations";
 import { useTranslation } from "react-i18next";
 import {
   ChatSource,
@@ -8,6 +11,7 @@ import {
   SortField,
   useOpenK9Client,
 } from "./client";
+import { sourceKey, toChatSource } from "./chatSources";
 
 export interface Message {
   question: string;
@@ -36,7 +40,6 @@ type GenerateFn = (
   language: string,
   sortAfterKey: string,
   sort: SortField | undefined,
-  range: [number, number],
 ) => Promise<void>;
 
 type Client = ReturnType<typeof useOpenK9Client>;
@@ -62,7 +65,7 @@ const useGenerateResponse = ({
   }, [initialMessages, setIsRequestLoading]);
 
   const generateResponse: GenerateFn = useCallback(
-    async (query, searchQuery, language, sortAfterKey, sort, range) => {
+    async (query, searchQuery, language, sortAfterKey, sort) => {
       const newMessage: Message = {
         question: query,
         answer: "",
@@ -93,11 +96,12 @@ const useGenerateResponse = ({
       const searchQueryT: GenerateRequest = {
         searchText: query,
         language,
-        range,
         // Il backend RAG dichiara `sort` come lista: qui arriva un solo criterio.
         sort: sort ? [sort] : [],
         sortAfterKey,
         searchQuery,
+        chatSequenceNumber: 1,
+        timestamp: new Date().toISOString(),
       };
 
       try {
@@ -134,7 +138,8 @@ const useGenerateResponse = ({
           try {
             const data = JSON.parse(dataStr) as {
               type?: string;
-              chunk?: string;
+              // the cited document on `DOCUMENT`, the numbering on `SOURCES`
+              chunk?: unknown;
               message?: string;
             };
             switch (data.type) {
@@ -150,7 +155,9 @@ const useGenerateResponse = ({
                   prev
                     ? {
                         ...prev,
-                        answer: prev.answer + (data.chunk ?? ""),
+                        answer:
+                          prev.answer +
+                          (typeof data.chunk === "string" ? data.chunk : ""),
                         status: "CHUNK",
                       }
                     : prev,
@@ -209,6 +216,27 @@ const useGenerateResponse = ({
                 );
                 setIsChatting(false);
                 setIsRequestLoading?.(false);
+                break;
+              }
+              case "SOURCES": {
+                // the numbering the answer will use, sent ahead of it
+                const citedSources = parseSourcesEvent(data.chunk);
+                if (citedSources.length === 0) break;
+                setMessage((prev) => (prev ? { ...prev, citedSources } : prev));
+                break;
+              }
+              case "DOCUMENT": {
+                const source = toChatSource(data.chunk);
+                if (!source) break;
+                const key = sourceKey(source);
+                setMessage((prev) => {
+                  if (!prev) return prev;
+                  const sources = prev.sources ?? [];
+                  // the same document cited twice stays at its first mention
+                  return sources.some((cited) => sourceKey(cited) === key)
+                    ? prev
+                    : { ...prev, sources: [...sources, source] };
+                });
                 break;
               }
               case "STATUS":

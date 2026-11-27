@@ -219,9 +219,6 @@ function App() {
           initialMessage="Chiedimi pure qualcosa"
           nameChatbot="Openk9"
           tenant="https://k9-frontend.openk9.io"
-          // endpoint del RAG: "chat-tool" (default) lascia decidere all'agente se
-          // consultare la knowledge base, "chat" passa sempre dal retrieval
-          ragMode="chat-tool"
           // lo slot accetta un nodo qualsiasi, quindi l'informativa puo' avere uno
           // stato suo: qui e' un banner richiudibile. Sta in `bottom`, sotto
           // l'input; spostarlo in `top` lo porta sopra la lista dei messaggi

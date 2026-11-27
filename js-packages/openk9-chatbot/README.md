@@ -62,15 +62,13 @@ import { Chatbot, type RagMode } from "@openk9ui/openk9-chatbot";
 
 | value | endpoint | behaviour |
 |---|---|---|
-| `chat-tool` (default) | `/api/rag/chat-tool` | the agent decides whether to consult the knowledge base before answering |
-| `chat` | `/api/rag/chat` | always goes through retrieval |
+| `chat` (default) | `/api/rag/chat` | the chat endpoint of the RAG modules |
+| `chat-tool` (deprecated) | `/api/rag/chat-tool` | an alias that answers as `chat` |
 
-Both take the same request body and emit the same stream events, so switching
-changes only the url. Omitting the prop keeps the previous behaviour.
-
-Which one suits an integration depends on the tenant's RAG configuration: the
-two endpoints read different configurations (`CHAT_RAG_TOOL` and `CHAT_RAG`),
-each with its own prompt and its own routing instruction.
+`chat-tool` is still accepted, but the backend keeps `/api/rag/chat-tool` only
+as a deprecated alias, and the value goes away together with it. Both take the
+same request body and emit the same stream events, and both read the RAG
+configuration of the tenant's bucket.
 
 ## Sending a message from the host page
 

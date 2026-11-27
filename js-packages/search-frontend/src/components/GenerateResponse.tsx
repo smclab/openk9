@@ -16,13 +16,13 @@
  */
 import isEqual from "lodash/isEqual";
 import React from "react";
-import Markdown from "react-markdown";
 import { useTranslation } from "react-i18next";
 import styled, { keyframes } from "styled-components";
 import { css } from "styled-components";
 import { DeleteLogo } from "./DeleteLogo";
 import useGenerateResponse, { Message } from "./useGenerateResponse";
-import { remarkStripCitationMarkers } from "../../../shared/inline-citations/inlineCitations";
+import { CitedAnswer } from "./CitationMarker";
+import { toCitations } from "./chatSources";
 import { useRange } from "./useRange";
 import { SearchToken, SortField } from "./client";
 
@@ -90,7 +90,6 @@ export default function GenerateResponse({
         language,
         sortAfterKey,
         sortData,
-        range as [number, number],
       );
     }
   }, [
@@ -105,6 +104,8 @@ export default function GenerateResponse({
     prevRange,
     cancelAllResponses,
   ]);
+
+  const citations = toCitations(message?.sources);
 
   return (
     <>
@@ -186,12 +187,32 @@ export default function GenerateResponse({
                 {(isChatting || loadingSearch) && <SmallLoader />}
                 {(message?.answer || isChatting) && (
                   <Answer>
-                    {/* this view renders no citations, so the markers the
-                        answer carries are noise the reader cannot act on */}
-                    <Markdown remarkPlugins={[remarkStripCitationMarkers]}>
-                      {message?.answer ?? ""}
-                    </Markdown>
+                    <CitedAnswer
+                      answer={message?.answer ?? ""}
+                      citedSources={message?.citedSources}
+                      sources={message?.sources}
+                    />
                   </Answer>
+                )}
+                {citations.length > 0 && (
+                  <Sources className="openk9-embeddable-search--generate-sources">
+                    <div className="openk9-embeddable-search--generate-sources-header">
+                      {t("copilot-sources")}
+                    </div>
+                    <ul>
+                      {citations.map((citation) => (
+                        <li key={citation.url}>
+                          <a
+                            href={citation.url}
+                            target="_blank"
+                            rel="noreferrer"
+                          >
+                            {citation.label}
+                          </a>
+                        </li>
+                      ))}
+                    </ul>
+                  </Sources>
                 )}
               </>
             )}
@@ -225,6 +246,26 @@ const Answer = styled.div`
   color: #555;
   margin-top: var(--openk9-embeddable-search--spacing-sm, 8px);
   white-space: pre-wrap;
+`;
+
+const Sources = styled.div`
+  margin-top: var(--openk9-embeddable-search--spacing-md, 12px);
+  font-size: var(--openk9-embeddable-search--font-size-xs, 12px);
+  color: var(--openk9-embeddable-search--secondary-text-color, #3e4244);
+
+  > div {
+    font-weight: 600;
+  }
+
+  ul {
+    margin: 4px 0 0;
+    padding-left: 18px;
+  }
+
+  a {
+    color: var(--openk9-embeddable-search--primary-color);
+    overflow-wrap: anywhere;
+  }
 `;
 
 const spVortex = keyframes`

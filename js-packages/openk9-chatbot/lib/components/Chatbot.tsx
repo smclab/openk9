@@ -119,10 +119,9 @@ type ChatbotProps = {
    */
   aiDisclosure?: AiDisclosureSlots;
   /**
-   * which RAG endpoint answers the conversation: `chat-tool` (default) lets the
-   * agent decide whether to consult the knowledge base, `chat` always goes
-   * through retrieval. Both take the same request body and emit the same
-   * stream events.
+   * which RAG endpoint answers the conversation: `chat` (default). `chat-tool`
+   * is deprecated: the backend keeps it as an alias that answers as `chat`,
+   * and the value goes away together with that alias.
    */
   ragMode?: RagMode;
   /**

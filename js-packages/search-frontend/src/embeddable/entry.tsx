@@ -281,7 +281,7 @@ export type CopilotConfiguration = {
   element: Element | string | null;
   /** element that hosts the open/close toggle button */
   toggle?: Element | string | null;
-  /** override the chat-tool path (default: /api/rag/chat-tool) */
+  /** override the chat path (default: /api/rag/chat) */
   endpoint?: string | null;
   /** separate base URL/tenant for the generative calls (reuses the auth token) */
   tenant?: string | null;
