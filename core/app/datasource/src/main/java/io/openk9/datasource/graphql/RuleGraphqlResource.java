@@ -40,12 +40,23 @@ import org.eclipse.microprofile.graphql.Id;
 import org.eclipse.microprofile.graphql.Mutation;
 import org.eclipse.microprofile.graphql.Query;
 
+/**
+ * @deprecated Query Analysis, with Annotator and Rule, will be removed in a
+ *             future release. Use
+ *             {@link io.openk9.datasource.model.Autocomplete} for
+ *             autocompletion and
+ *             {@link io.openk9.datasource.model.Autocorrection} for spelling
+ *             correction.
+ */
+@Deprecated(forRemoval = true)
 @GraphQLApi
 @ApplicationScoped
 @CircuitBreaker
 public class RuleGraphqlResource {
 
 	@Query
+	@Description("Deprecated: Query Analysis will be removed, "
+		+ "use Autocomplete and Autocorrection instead")
 	public Uni<Connection<Rule>> getRules(
 		@Description("fetching only nodes after this node (exclusive)") String after,
 		@Description("fetching only nodes before this node (exclusive)") String before, 
@@ -57,6 +68,8 @@ public class RuleGraphqlResource {
 	}
 
 	@Query
+	@Description("Deprecated: Query Analysis will be removed, "
+		+ "use Autocomplete and Autocorrection instead")
 	public Uni<Rule> getRule(@Id long id) {
 		return ruleService.findById(id);
 	}
@@ -74,6 +87,8 @@ public class RuleGraphqlResource {
 	}
 
 	@Mutation
+	@Description("Deprecated: Query Analysis will be removed, "
+		+ "use Autocomplete and Autocorrection instead")
 	public Uni<Response<Rule>> rule(
 		@Id Long id, RuleDTO ruleDTO,
 		@DefaultValue("false") boolean patch) {
@@ -89,11 +104,15 @@ public class RuleGraphqlResource {
 	}
 
 	@Mutation
+	@Description("Deprecated: Query Analysis will be removed, "
+		+ "use Autocomplete and Autocorrection instead")
 	public Uni<Rule> deleteRule(@Id long ruleId) {
 		return ruleService.deleteById(ruleId);
 	}
 
 	@Subscription
+	@Description("Deprecated: Query Analysis will be removed, "
+		+ "use Autocomplete and Autocorrection instead")
 	public Multi<Rule> ruleCreated() {
 		return ruleService
 			.getProcessor()
@@ -102,6 +121,8 @@ public class RuleGraphqlResource {
 	}
 
 	@Subscription
+	@Description("Deprecated: Query Analysis will be removed, "
+		+ "use Autocomplete and Autocorrection instead")
 	public Multi<Rule> ruleDeleted() {
 		return ruleService
 			.getProcessor()
@@ -110,6 +131,8 @@ public class RuleGraphqlResource {
 	}
 
 	@Subscription
+	@Description("Deprecated: Query Analysis will be removed, "
+		+ "use Autocomplete and Autocorrection instead")
 	public Multi<Rule> ruleUpdated() {
 		return ruleService
 			.getProcessor()

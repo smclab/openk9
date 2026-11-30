@@ -45,12 +45,23 @@ import org.eclipse.microprofile.graphql.Query;
 import org.eclipse.microprofile.graphql.Source;
 import org.hibernate.reactive.mutiny.Mutiny;
 
+/**
+ * @deprecated Query Analysis, with Annotator and Rule, will be removed in a
+ *             future release. Use
+ *             {@link io.openk9.datasource.model.Autocomplete} for
+ *             autocompletion and
+ *             {@link io.openk9.datasource.model.Autocorrection} for spelling
+ *             correction.
+ */
+@Deprecated(forRemoval = true)
 @GraphQLApi
 @ApplicationScoped
 @CircuitBreaker
 public class AnnotatorGraphqlResource {
 
 	@Query
+	@Description("Deprecated: Query Analysis will be removed, "
+		+ "use Autocomplete and Autocorrection instead")
 	public Uni<Connection<Annotator>> getAnnotators(
 		@Description("fetching only nodes after this node (exclusive)") String after,
 		@Description("fetching only nodes before this node (exclusive)") String before, 
@@ -74,6 +85,8 @@ public class AnnotatorGraphqlResource {
 	}
 
 	@Query
+	@Description("Deprecated: Query Analysis will be removed, "
+		+ "use Autocomplete and Autocorrection instead")
 	public Uni<Connection<DocTypeField>> getDocTypeFieldNotInAnnotator(
 		@Id long annotatorId,
 		@Description("fetching only nodes after this node (exclusive)") String after,
@@ -87,6 +100,8 @@ public class AnnotatorGraphqlResource {
 	}
 
 	@Query
+	@Description("Deprecated: Query Analysis will be removed, "
+		+ "use Autocomplete and Autocorrection instead")
 	public Uni<Annotator> getAnnotator(@Id long id) {
 		return annotatorService.findById(id);
 	}
@@ -108,18 +123,24 @@ public class AnnotatorGraphqlResource {
 	}
 
 	@Mutation
+	@Description("Deprecated: Query Analysis will be removed, "
+		+ "use Autocomplete and Autocorrection instead")
 	public Uni<Tuple2<Annotator, DocTypeField>> bindAnnotatorToDocTypeField(
 		@Id long id, @Id long docTypeFieldId) {
 		return annotatorService.bindDocTypeField(id, docTypeFieldId);
 	}
 
 	@Mutation
+	@Description("Deprecated: Query Analysis will be removed, "
+		+ "use Autocomplete and Autocorrection instead")
 	public Uni<Tuple2<Annotator, DocTypeField>> unbindAnnotatorFromDocTypeField(
 		@Id long id, @Id long docTypeFieldId) {
 		return annotatorService.unbindDocTypeField(id, docTypeFieldId);
 	}
 
 	@Mutation
+	@Description("Deprecated: Query Analysis will be removed, "
+		+ "use Autocomplete and Autocorrection instead")
 	public Uni<Response<Annotator>> annotator(
 		@Id Long id, AnnotatorDTO annotatorDTO,
 		@DefaultValue("false") boolean patch) {
@@ -134,6 +155,8 @@ public class AnnotatorGraphqlResource {
 	}
 
 	@Mutation
+	@Description("Deprecated: Query Analysis will be removed, "
+		+ "use Autocomplete and Autocorrection instead")
 	public Uni<Response<Annotator>> annotatorWithDocTypeField(
 		@Id Long id, AnnotatorWithDocTypeFieldDTO annotatorDTO,
 		@DefaultValue("false") boolean patch) {
@@ -142,11 +165,15 @@ public class AnnotatorGraphqlResource {
 	}
 
 	@Mutation
+	@Description("Deprecated: Query Analysis will be removed, "
+		+ "use Autocomplete and Autocorrection instead")
 	public Uni<Annotator> deleteAnnotator(@Id long annotatorId) {
 		return annotatorService.deleteById(annotatorId);
 	}
 
 	@Subscription
+	@Description("Deprecated: Query Analysis will be removed, "
+		+ "use Autocomplete and Autocorrection instead")
 	public Multi<Annotator> annotatorCreated() {
 		return annotatorService
 			.getProcessor()
@@ -155,6 +182,8 @@ public class AnnotatorGraphqlResource {
 	}
 
 	@Subscription
+	@Description("Deprecated: Query Analysis will be removed, "
+		+ "use Autocomplete and Autocorrection instead")
 	public Multi<Annotator> annotatorDeleted() {
 		return annotatorService
 			.getProcessor()
@@ -163,6 +192,8 @@ public class AnnotatorGraphqlResource {
 	}
 
 	@Subscription
+	@Description("Deprecated: Query Analysis will be removed, "
+		+ "use Autocomplete and Autocorrection instead")
 	public Multi<Annotator> annotatorUpdated() {
 		return annotatorService
 			.getProcessor()

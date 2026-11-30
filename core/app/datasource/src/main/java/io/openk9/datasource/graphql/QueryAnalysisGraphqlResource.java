@@ -45,12 +45,23 @@ import org.eclipse.microprofile.graphql.Mutation;
 import org.eclipse.microprofile.graphql.Query;
 import org.eclipse.microprofile.graphql.Source;
 
+/**
+ * @deprecated Query Analysis, with Annotator and Rule, will be removed in a
+ *             future release. Use
+ *             {@link io.openk9.datasource.model.Autocomplete} for
+ *             autocompletion and
+ *             {@link io.openk9.datasource.model.Autocorrection} for spelling
+ *             correction.
+ */
+@Deprecated(forRemoval = true)
 @GraphQLApi
 @ApplicationScoped
 @CircuitBreaker
 public class QueryAnalysisGraphqlResource {
 
 	@Query
+	@Description("Deprecated: Query Analysis will be removed, "
+		+ "use Autocomplete and Autocorrection instead")
 	public Uni<Connection<QueryAnalysis>> getQueryAnalyses(
 		@Description("fetching only nodes after this node (exclusive)") String after,
 		@Description("fetching only nodes before this node (exclusive)") String before, 
@@ -62,6 +73,8 @@ public class QueryAnalysisGraphqlResource {
 	}
 
 	@Query
+	@Description("Deprecated: Query Analysis will be removed, "
+		+ "use Autocomplete and Autocorrection instead")
 	public Uni<QueryAnalysis> getQueryAnalysis(@Id long id) {
 		return queryAnalysisService.findById(id);
 	}
@@ -108,30 +121,40 @@ public class QueryAnalysisGraphqlResource {
 	}
 
 	@Mutation
+	@Description("Deprecated: Query Analysis will be removed, "
+		+ "use Autocomplete and Autocorrection instead")
 	public Uni<Tuple2<QueryAnalysis, Rule>> addRuleToQueryAnalysis(
 		@Id long id, @Id long ruleId) {
 		return queryAnalysisService.addRuleToQueryAnalysis(id, ruleId);
 	}
 
 	@Mutation
+	@Description("Deprecated: Query Analysis will be removed, "
+		+ "use Autocomplete and Autocorrection instead")
 	public Uni<Tuple2<QueryAnalysis, Rule>> removeRuleFromQueryAnalysis(
 		@Id long id, @Id long ruleId) {
 		return queryAnalysisService.removeRuleToQueryAnalysis(id, ruleId);
 	}
 
 	@Mutation
+	@Description("Deprecated: Query Analysis will be removed, "
+		+ "use Autocomplete and Autocorrection instead")
 	public Uni<Tuple2<QueryAnalysis, Annotator>> addAnnotatorToQueryAnalysis(
 			@Id long id, @Id long annotatorId) {
 		return queryAnalysisService.addAnnotatorToQueryAnalysis(id, annotatorId);
 	}
 
 	@Mutation
+	@Description("Deprecated: Query Analysis will be removed, "
+		+ "use Autocomplete and Autocorrection instead")
 	public Uni<Tuple2<QueryAnalysis, Annotator>> removeAnnotatorFromQueryAnalysis(
 			@Id long id, @Id long annotatorId) {
 		return queryAnalysisService.removeAnnotatorToQueryAnalysis(id, annotatorId);
 	}
 
 	@Mutation
+	@Description("Deprecated: Query Analysis will be removed, "
+		+ "use Autocomplete and Autocorrection instead")
 	public Uni<Response<QueryAnalysis>> queryAnalysis(
 		@Id Long id, QueryAnalysisDTO queryAnalysisDTO,
 		@DefaultValue("false") boolean patch) {
@@ -147,6 +170,8 @@ public class QueryAnalysisGraphqlResource {
 	}
 
 	@Mutation
+	@Description("Deprecated: Query Analysis will be removed, "
+		+ "use Autocomplete and Autocorrection instead")
 	public Uni<Response<QueryAnalysis>> queryAnalysisWithLists(
 		@Id Long id, QueryAnalysisWithListsDTO queryAnalysisWithListsDTO,
 		@DefaultValue("false") boolean patch) {
@@ -162,11 +187,15 @@ public class QueryAnalysisGraphqlResource {
 	}
 
 	@Mutation
+	@Description("Deprecated: Query Analysis will be removed, "
+		+ "use Autocomplete and Autocorrection instead")
 	public Uni<QueryAnalysis> deleteQueryAnalysis(@Id long queryAnalysisId) {
 		return queryAnalysisService.deleteById(queryAnalysisId);
 	}
 
 	@Subscription
+	@Description("Deprecated: Query Analysis will be removed, "
+		+ "use Autocomplete and Autocorrection instead")
 	public Multi<QueryAnalysis> queryAnalysisCreated() {
 		return queryAnalysisService
 			.getProcessor()
@@ -175,6 +204,8 @@ public class QueryAnalysisGraphqlResource {
 	}
 
 	@Subscription
+	@Description("Deprecated: Query Analysis will be removed, "
+		+ "use Autocomplete and Autocorrection instead")
 	public Multi<QueryAnalysis> queryAnalysisDeleted() {
 		return queryAnalysisService
 			.getProcessor()
@@ -183,6 +214,8 @@ public class QueryAnalysisGraphqlResource {
 	}
 
 	@Subscription
+	@Description("Deprecated: Query Analysis will be removed, "
+		+ "use Autocomplete and Autocorrection instead")
 	public Multi<QueryAnalysis> queryAnalysisUpdated() {
 		return queryAnalysisService
 			.getProcessor()

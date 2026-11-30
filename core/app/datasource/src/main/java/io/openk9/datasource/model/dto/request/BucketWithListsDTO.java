@@ -26,6 +26,7 @@ import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
 import lombok.experimental.SuperBuilder;
+import org.eclipse.microprofile.graphql.Description;
 
 @NoArgsConstructor
 @SuperBuilder
@@ -38,6 +39,14 @@ public class BucketWithListsDTO extends BucketDTO {
 	private Set<Long> datasourceIds;
 	private Set<Long> languageIds;
 	private Long defaultLanguageId;
+	/**
+	 * @deprecated Query Analysis, with Annotator and Rule, will be removed in
+	 *             a future release. Use {@link #autocompleteId} for
+	 *             autocompletion and {@link #autocorrectionId} for spelling
+	 *             correction.
+	 */
+	@Deprecated(forRemoval = true)
+	@Description("Deprecated: use autocompleteId and autocorrectionId instead")
 	private Long queryAnalysisId;
 	private Long ragConfigurationChat;
 	private Long ragConfigurationChatTool;

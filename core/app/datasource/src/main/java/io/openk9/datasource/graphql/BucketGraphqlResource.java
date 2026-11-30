@@ -154,6 +154,9 @@ public class BucketGraphqlResource {
 	}
 
 	@Mutation
+	@Deprecated(forRemoval = true)
+	@Description("Deprecated: Query Analysis will be removed, use "
+		+ "bindAutocompleteToBucket and bindAutocorrectionToBucket instead")
 	public Uni<Tuple2<Bucket, QueryAnalysis>> bindQueryAnalysisToBucket(
 		@Id long bucketId, @Id long queryAnalysisId) {
 		return bucketService.bindQueryAnalysis(bucketId, queryAnalysisId);
@@ -341,6 +344,9 @@ public class BucketGraphqlResource {
 		return bucketService.getValidator().patch(id, bucketDTO);
 	}
 
+	@Deprecated(forRemoval = true)
+	@Description("Deprecated: Query Analysis will be removed, "
+		+ "use autocomplete and autocorrection instead")
 	public Uni<QueryAnalysis> queryAnalysis(@Source Bucket bucket) {
 		return bucketService.getQueryAnalysis(bucket.getId());
 	}
@@ -472,6 +478,10 @@ public class BucketGraphqlResource {
 	}
 
 	@Mutation
+	@Deprecated(forRemoval = true)
+	@Description("Deprecated: Query Analysis will be removed, use "
+		+ "unbindAutocompleteFromBucket and unbindAutocorrectionFromBucket "
+		+ "instead")
 	public Uni<Tuple2<Bucket, QueryAnalysis>> unbindQueryAnalysisFromBucket(@Id long bucketId) {
 		return bucketService.unbindQueryAnalysis(bucketId);
 	}
