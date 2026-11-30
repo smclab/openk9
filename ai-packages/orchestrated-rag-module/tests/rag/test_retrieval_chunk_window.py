@@ -174,3 +174,15 @@ def test_window_size_is_the_configured_chunk_window():
     assert [document.page_content for document in documents] == [
         "prev-1contentnext-1"
     ]
+
+
+def test_merged_document_carries_the_found_chunk():
+    # with the window the content starts from the previous chunks: the found
+    # chunk travels apart, for the preview of the Discovery (#2795)
+    documents = _retrieve(
+        [_hit("doc-1", 7, "found", previous_chunks=[{"chunkText": "prev-6"}])],
+        chunk_window=2,
+    )
+
+    assert documents[0].page_content == "prev-6found"
+    assert documents[0].metadata["found_chunks"] == ["found"]

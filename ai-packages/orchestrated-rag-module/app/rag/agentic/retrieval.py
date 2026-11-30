@@ -177,7 +177,8 @@ def retrieve_documents(
         and HYBRID, ``score``, ``chunk_idx``, ``prev``, ``next`` and ``domain``,
         plus the metadata configured for its document types. With
         ``chunk_window`` the chunks of a document are merged into windows that
-        keep the metadata of their first chunk.
+        keep the metadata of their first chunk, and the text of the chunks
+        found by the search in ``found_chunks``.
     :rtype: list
     """
     if search_query:
@@ -332,7 +333,14 @@ def retrieve_documents(
         # grows up to 2 * chunk_window + 1 chunks: it is applied again to the
         # text that reaches the model.
         documents = within_token_budget(
-            [{**window["metadata"], "content": window["content"]} for window in merged],
+            [
+                {
+                    **window["metadata"],
+                    "content": window["content"],
+                    "found_chunks": window["found_chunks"],
+                }
+                for window in merged
+            ],
             max_tokens,
         )
 

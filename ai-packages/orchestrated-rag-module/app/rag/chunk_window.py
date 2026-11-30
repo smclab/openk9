@@ -45,7 +45,10 @@ def dist(idx_a, idx_b):
 
 
 def get_context_window_merged(chunks, window_size: int = 2):
-    """Enlarge context with prev and next context and merge them if once enlarged they overlap"""
+    """Enlarge context with prev and next context and merge them if once enlarged they overlap.
+
+    Each merged document carries, in ``found_chunks``, the text of the chunks found by the
+    search that its window contains, apart from the whole window in ``content``."""
     debug = logger.isEnabledFor(logging.DEBUG)
     document_chunks_map = defaultdict(list)
     for chunk in chunks:
@@ -65,6 +68,7 @@ def get_context_window_merged(chunks, window_size: int = 2):
             )
 
         ctxt = init_context(document_chunks[0], window_size)
+        found_chunks = [document_chunks[0]["content"]]
         prev_chunk_idx = int(document_chunks[0]["chunk_idx"])
         for k, chunk in enumerate(document_chunks[1:], start=1):
             curr_chunk_idx = int(chunk["chunk_idx"])
@@ -75,22 +79,27 @@ def get_context_window_merged(chunks, window_size: int = 2):
                 document = {
                     "metadata": document_chunks[0]["metadata"],
                     "content": ctxt,
+                    "found_chunks": found_chunks,
                 }
                 documents.append(document)
                 ctxt = init_context(chunk, window_size)
+                found_chunks = [chunk["content"]]
             elif idx_dist <= window_size:
                 ctxt += "".join(neighbors(document_chunks[k - 1], "next")[:idx_dist])
                 ctxt += chunk["content"]
+                found_chunks.append(chunk["content"])
             else:
                 ctxt += "".join(neighbors(document_chunks[k - 1], "next")[:window_size])
                 ctxt += "".join(neighbors(chunk, "prev")[-(idx_dist - window_size) :])
                 ctxt += chunk["content"]
+                found_chunks.append(chunk["content"])
             prev_chunk_idx = curr_chunk_idx
 
         ctxt += end_context(document_chunks[-1], window_size)
         document = {
             "metadata": document_chunks[0]["metadata"],
             "content": ctxt,
+            "found_chunks": found_chunks,
         }
         documents.append(document)
 

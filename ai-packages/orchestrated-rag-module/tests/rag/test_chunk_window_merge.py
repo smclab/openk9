@@ -269,3 +269,19 @@ def test_three_chunks_of_same_page_are_merged_pairwise():
 
     assert len(documents) == 1
     assert documents[0]["content"] == "content-0content-1content-2"
+
+
+def test_window_carries_the_found_chunks_apart_from_its_content():
+    # the content is the whole window, for the orchestrator; the found chunks
+    # are kept apart, for the preview of the Discovery (#2795)
+    chunks = [
+        _chunk("doc-1", 5, "found-5", prev_texts=["prev-3", "prev-4"], next_texts=["found-6"]),
+        _chunk("doc-1", 6, "found-6", prev_texts=["found-5"]),
+        _chunk("doc-1", 20, "found-20", prev_texts=["prev-19"]),
+    ]
+
+    documents = get_context_window_merged(chunks, window_size=2)
+
+    assert documents[0]["content"] == "prev-3prev-4found-5found-6"
+    assert documents[0]["found_chunks"] == ["found-5", "found-6"]
+    assert documents[1]["found_chunks"] == ["found-20"]

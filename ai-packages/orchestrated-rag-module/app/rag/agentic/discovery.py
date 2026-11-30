@@ -76,6 +76,10 @@ SEARCH_LIMIT_REACHED = (
 )
 
 
+#: Caratteri dei chunk trovati che l'anteprima di un candidato mostra al Discovery.
+PREVIEW_CHARS = 800
+
+
 @dataclass
 class _CandidateStore:
     """Cattura i candidati restituiti dal tool retriever, per il post-processing deterministico."""
@@ -101,6 +105,21 @@ def merge_record(by_id: dict, rec: dict) -> None:
             existing["content"] = f"{existing.get('content', '')}\n{content}".strip()
     else:
         by_id[doc_id] = dict(rec)
+
+
+def content_preview(rec: dict) -> str:
+    """Anteprima di un candidato per il Discovery: il titolo, poi il chunk trovato dalla ricerca.
+
+    Con la finestra di chunk il contenuto parte dai chunk precedenti: l'anteprima usa i chunk
+    trovati (``found_chunks``), e con piu' chunk trovati mostra l'inizio di ciascuno, nei
+    ``PREVIEW_CHARS`` in tutto. Senza finestra il contenuto e' gia' il chunk trovato; con la
+    ricerca testuale e' il documento intero, di cui si vede l'inizio.
+    """
+    chunks = rec.get("found_chunks") or [rec.get("content") or ""]
+    size = PREVIEW_CHARS // len(chunks)
+    text = "\n".join(chunk[:size] for chunk in chunks)
+    title = rec.get("title")
+    return f"{title}\n{text}" if title else text
 
 
 def resolve_filter_domains(
@@ -215,7 +234,7 @@ def _build_discovery_agent(model, store: _CandidateStore, deps: AgenticDeps) -> 
         return [
             {
                 "document_id": rec.get("document_id"),
-                "content_preview": (rec.get("content") or "")[:800],
+                "content_preview": content_preview(rec),
                 "title": rec.get("title"),
                 "domain": rec.get("domain"),
             }
