@@ -50,6 +50,15 @@ import org.opensearch.search.aggregations.Aggregations;
 import org.opensearch.search.aggregations.bucket.terms.Terms;
 import org.opensearch.search.builder.SearchSourceBuilder;
 
+/**
+ * @deprecated Query Analysis, with Annotator and Rule, will be removed in a
+ *             future release. Use
+ *             {@link io.openk9.datasource.model.Autocomplete} for
+ *             autocompletion and
+ *             {@link io.openk9.datasource.model.Autocorrection} for spelling
+ *             correction.
+ */
+@Deprecated(forRemoval = true)
 abstract class BaseAggregatorAnnotator extends BaseAnnotator {
 
 	public BaseAggregatorAnnotator(

@@ -26,6 +26,15 @@ import lombok.RequiredArgsConstructor;
 import lombok.Setter;
 import lombok.ToString;
 
+/**
+ * @deprecated Query Analysis, with Annotator and Rule, will be removed in a
+ *             future release. Use
+ *             {@link io.openk9.datasource.model.Autocomplete} for
+ *             autocompletion and
+ *             {@link io.openk9.datasource.model.Autocorrection} for spelling
+ *             correction.
+ */
+@Deprecated(forRemoval = true)
 @Entity
 @Table(name = "rule")
 @Getter

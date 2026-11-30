@@ -27,6 +27,15 @@ import io.openk9.datasource.searcher.queryanalysis.CategorySemantics;
 import org.opensearch.index.query.QueryBuilder;
 import org.opensearch.index.query.QueryBuilders;
 
+/**
+ * @deprecated Query Analysis, with Annotator and Rule, will be removed in a
+ *             future release. Use
+ *             {@link io.openk9.datasource.model.Autocomplete} for
+ *             autocompletion and
+ *             {@link io.openk9.datasource.model.Autocorrection} for spelling
+ *             correction.
+ */
+@Deprecated(forRemoval = true)
 abstract class BaseAnnotator implements Annotator {
 
 	protected final TenantWithBucket tenantWithBucket;

@@ -23,6 +23,15 @@ import io.openk9.datasource.model.AnnotatorType;
 import io.openk9.datasource.model.dto.base.AnnotatorDTO;
 import io.openk9.datasource.model.util.Fuzziness;
 
+/**
+ * @deprecated Query Analysis, with Annotator and Rule, will be removed in a
+ *             future release. Use
+ *             {@link io.openk9.datasource.model.Autocomplete} for
+ *             autocompletion and
+ *             {@link io.openk9.datasource.model.Autocorrection} for spelling
+ *             correction.
+ */
+@Deprecated(forRemoval = true)
 public class Annotators {
 
 	private static final AnnotatorDTO TOKEN_ANNOTATOR = AnnotatorDTO.builder()

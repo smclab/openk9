@@ -38,6 +38,15 @@ import org.opensearch.search.suggest.SuggestBuilders;
 import org.opensearch.search.suggest.phrase.DirectCandidateGeneratorBuilder;
 import org.opensearch.search.suggest.phrase.PhraseSuggestionBuilder;
 
+/**
+ * @deprecated Query Analysis, with Annotator and Rule, will be removed in a
+ *             future release. Use
+ *             {@link io.openk9.datasource.model.Autocomplete} for
+ *             autocompletion and
+ *             {@link io.openk9.datasource.model.Autocorrection} for spelling
+ *             correction.
+ */
+@Deprecated(forRemoval = true)
 public class BaseAutoCorrectAnnotator extends BaseAnnotator {
 
 	public BaseAutoCorrectAnnotator(

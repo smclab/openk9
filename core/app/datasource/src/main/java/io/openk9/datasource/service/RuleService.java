@@ -24,6 +24,15 @@ import io.openk9.datasource.model.Rule;
 import io.openk9.datasource.model.Rule_;
 import io.openk9.datasource.model.dto.base.RuleDTO;
 
+/**
+ * @deprecated Query Analysis, with Annotator and Rule, will be removed in a
+ *             future release. Use
+ *             {@link io.openk9.datasource.model.Autocomplete} for
+ *             autocompletion and
+ *             {@link io.openk9.datasource.model.Autocorrection} for spelling
+ *             correction.
+ */
+@Deprecated(forRemoval = true)
 @ApplicationScoped
 public class RuleService extends BaseK9EntityService<Rule, RuleDTO> {
 	 RuleService(RuleMapper mapper) {

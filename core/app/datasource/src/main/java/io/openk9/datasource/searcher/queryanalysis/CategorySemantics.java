@@ -24,6 +24,15 @@ import lombok.ToString;
 
 import java.util.Map;
 
+/**
+ * @deprecated Query Analysis, with Annotator and Rule, will be removed in a
+ *             future release. Use
+ *             {@link io.openk9.datasource.model.Autocomplete} for
+ *             autocompletion and
+ *             {@link io.openk9.datasource.model.Autocorrection} for spelling
+ *             correction.
+ */
+@Deprecated(forRemoval = true)
 @Data
 @Builder
 @AllArgsConstructor(staticName = "of")

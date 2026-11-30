@@ -27,6 +27,15 @@ import io.openk9.datasource.searcher.queryanalysis.CategorySemantics;
 import org.eclipse.microprofile.jwt.JsonWebToken;
 import org.opensearch.client.RestHighLevelClient;
 
+/**
+ * @deprecated Query Analysis, with Annotator and Rule, will be removed in a
+ *             future release. Use
+ *             {@link io.openk9.datasource.model.Autocomplete} for
+ *             autocompletion and
+ *             {@link io.openk9.datasource.model.Autocorrection} for spelling
+ *             correction.
+ */
+@Deprecated(forRemoval = true)
 public class DocTypeAnnotator extends BaseAggregatorAnnotator {
 
 	public DocTypeAnnotator(

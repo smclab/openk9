@@ -107,7 +107,11 @@ public class TenantIdResolver {
 	/**
 	 * gRPC adapter: extracts {@code tenantId} and {@code virtualHost} from the
 	 * request and delegates to {@link #resolve(String, String)}.
+	 *
+	 * @deprecated Query Analysis, with Annotator and Rule, will be removed in
+	 *             a future release, together with its gRPC request.
 	 */
+	@Deprecated(forRemoval = true)
 	public Uni<String> resolve(QueryAnalysisRequest request) {
 		return resolve(request.getTenantId(), request.getVirtualHost());
 	}

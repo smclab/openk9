@@ -36,6 +36,15 @@ import org.hibernate.reactive.mutiny.Mutiny;
 
 ;
 
+/**
+ * @deprecated Query Analysis, with Annotator and Rule, will be removed in a
+ *             future release. Use
+ *             {@link io.openk9.datasource.model.Autocomplete} for
+ *             autocompletion and
+ *             {@link io.openk9.datasource.model.Autocorrection} for spelling
+ *             correction.
+ */
+@Deprecated(forRemoval = true)
 @ApplicationScoped
 public class AnnotatorService extends BaseK9EntityService<Annotator, AnnotatorDTO> {
 	 AnnotatorService(AnnotatorMapper mapper) {

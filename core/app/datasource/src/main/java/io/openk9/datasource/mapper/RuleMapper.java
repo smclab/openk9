@@ -22,6 +22,15 @@ import io.openk9.datasource.model.dto.base.RuleDTO;
 
 import org.mapstruct.Mapper;
 
+/**
+ * @deprecated Query Analysis, with Annotator and Rule, will be removed in a
+ *             future release. Use
+ *             {@link io.openk9.datasource.model.Autocomplete} for
+ *             autocompletion and
+ *             {@link io.openk9.datasource.model.Autocorrection} for spelling
+ *             correction.
+ */
+@Deprecated(forRemoval = true)
 @Mapper(
 	config = K9EntityMapper.class
 )

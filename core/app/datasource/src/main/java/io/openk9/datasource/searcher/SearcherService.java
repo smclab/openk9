@@ -200,6 +200,11 @@ public class SearcherService extends BaseSearchService implements Searcher {
 	)
 	Integer defaultMaxSearchPageSize;
 
+    /**
+     * @deprecated Query Analysis, with Annotator and Rule, will be removed in
+     *             a future release, together with this property.
+     */
+    @Deprecated(forRemoval = true)
     @ConfigProperty(
             name = "openk9.datasource.query-analysis.search-text-length",
             defaultValue = "30"
@@ -927,6 +932,14 @@ public class SearcherService extends BaseSearchService implements Searcher {
 			);
 	}
 
+	/**
+	 * @deprecated Query Analysis, with Annotator and Rule, will be removed in
+	 *             a future release. Use
+	 *             {@link #getAutocompleteConfigurations} for autocompletion
+	 *             and {@link #getAutocorrectionConfigurations} for spelling
+	 *             correction.
+	 */
+	@Deprecated(forRemoval = true)
 	@Override
 	public Uni<QueryAnalysisResponse> queryAnalysis(QueryAnalysisRequest request) {
 

@@ -342,6 +342,13 @@ public class BucketService extends BaseK9EntityService<Bucket, BucketDTO> {
 					}))));
 	}
 
+	/**
+	 * @deprecated Query Analysis, with Annotator and Rule, will be removed in
+	 *             a future release. Use {@link #bindAutocomplete} for
+	 *             autocompletion and {@link #bindAutocorrection} for spelling
+	 *             correction.
+	 */
+	@Deprecated(forRemoval = true)
 	public Uni<Tuple2<Bucket, QueryAnalysis>> bindQueryAnalysis(long bucketId, long queryAnalysisId) {
 		return sessionFactory.withTransaction((s, tr) -> findById(s, bucketId)
 			.onItem()
@@ -860,6 +867,13 @@ public class BucketService extends BaseK9EntityService<Bucket, BucketDTO> {
 			searchText, sortByList, notEqual);
 	}
 
+	/**
+	 * @deprecated Query Analysis, with Annotator and Rule, will be removed in
+	 *             a future release. Use {@link #getAutocomplete} for
+	 *             autocompletion and {@link #getAutocorrection} for spelling
+	 *             correction.
+	 */
+	@Deprecated(forRemoval = true)
 	public Uni<QueryAnalysis> getQueryAnalysis(long bucketId) {
 		return sessionFactory.withTransaction(s -> findById(s, bucketId)
 			.flatMap(bucket -> s.fetch(bucket.getQueryAnalysis())));
@@ -1401,6 +1415,13 @@ public class BucketService extends BaseK9EntityService<Bucket, BucketDTO> {
 			}));
 	}
 
+	/**
+	 * @deprecated Query Analysis, with Annotator and Rule, will be removed in
+	 *             a future release. Use {@link #unbindAutocomplete} for
+	 *             autocompletion and {@link #unbindAutocorrection} for
+	 *             spelling correction.
+	 */
+	@Deprecated(forRemoval = true)
 	public Uni<Tuple2<Bucket, QueryAnalysis>> unbindQueryAnalysis(long bucketId) {
 		return sessionFactory.withTransaction((s, tr) -> findById(s, bucketId)
 			.onItem()

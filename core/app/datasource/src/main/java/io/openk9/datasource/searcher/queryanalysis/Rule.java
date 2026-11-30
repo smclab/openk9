@@ -25,6 +25,15 @@ import lombok.Setter;
 import java.util.Arrays;
 import java.util.Objects;
 
+/**
+ * @deprecated Query Analysis, with Annotator and Rule, will be removed in a
+ *             future release. Use
+ *             {@link io.openk9.datasource.model.Autocomplete} for
+ *             autocompletion and
+ *             {@link io.openk9.datasource.model.Autocorrection} for spelling
+ *             correction.
+ */
+@Deprecated(forRemoval = true)
 @Getter
 @Setter
 public class Rule {

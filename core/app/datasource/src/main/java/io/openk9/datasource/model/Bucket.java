@@ -133,6 +133,13 @@ public class Bucket extends K9Entity {
 	private Set<SuggestionCategory> suggestionCategories
 		= new LinkedHashSet<>();
 
+	/**
+	 * @deprecated Query Analysis, with Annotator and Rule, will be removed in
+	 *             a future release. Use {@link #autocomplete} for
+	 *             autocompletion and {@link #autocorrection} for spelling
+	 *             correction.
+	 */
+	@Deprecated(forRemoval = true)
 	@ManyToOne(fetch = FetchType.LAZY)
 	@JoinColumn(name = "query_analysis_id")
 	@ToString.Exclude

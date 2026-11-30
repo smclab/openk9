@@ -23,6 +23,15 @@ import org.jboss.logging.Logger;
 import java.util.List;
 import java.util.Set;
 
+/**
+ * @deprecated Query Analysis, with Annotator and Rule, will be removed in a
+ *             future release. Use
+ *             {@link io.openk9.datasource.model.Autocomplete} for
+ *             autocompletion and
+ *             {@link io.openk9.datasource.model.Autocorrection} for spelling
+ *             correction.
+ */
+@Deprecated(forRemoval = true)
 public interface Annotator extends Comparable<Annotator> {
 
 	List<CategorySemantics> annotate(String...tokens);

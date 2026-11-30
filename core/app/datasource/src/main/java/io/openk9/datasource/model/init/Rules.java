@@ -21,6 +21,15 @@ import java.util.Set;
 
 import io.openk9.datasource.model.dto.base.RuleDTO;
 
+/**
+ * @deprecated Query Analysis, with Annotator and Rule, will be removed in a
+ *             future release. Use
+ *             {@link io.openk9.datasource.model.Autocomplete} for
+ *             autocompletion and
+ *             {@link io.openk9.datasource.model.Autocorrection} for spelling
+ *             correction.
+ */
+@Deprecated(forRemoval = true)
 public class Rules {
 
 	private static final RuleDTO $ROOT_$Query = RuleDTO.builder()
