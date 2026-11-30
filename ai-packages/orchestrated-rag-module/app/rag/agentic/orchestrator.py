@@ -93,15 +93,14 @@ Procedure:
      but not the one asked, say that they do not cover it, do not extend the rule by analogy;
    - when asked to list items, include every matching item in the documents and say that the list
      contains only what was found.
-6. Fill `used_document_ids` with exactly the document ids you actually used.
-7. Set status:
+6. Set status:
    - "ok" when you produced a grounded answer,
    - "unanswerable" when the documents cannot answer the question.
    A tool that answers "limit reached" or "no results" is not a failure: set the status from the
    documents you have.
 
-Never use general knowledge to fill gaps. Never fabricate document ids or facts not present in the
-returned documents."""
+Never use general knowledge to fill gaps. Never fabricate facts not present in the returned
+documents."""
 
 FANOUT_PROMPT_ADDENDUM = """
 
@@ -109,18 +108,17 @@ Parallel discovery is enabled. When the question has SEVERAL independent parts (
 "X vs Y", or multiple distinct sub-topics), decompose it into self-contained sub-questions and issue
 a SINGLE `discover_many` call passing all of them at once — they run in parallel. Use the plain
 `discover` tool only for a genuinely single-topic question. Each sub-result comes back separately
-(labeled by its sub-question); synthesize the final answer across all of them. Put the ids of every
-sub-result you used in `used_document_ids`; do not write document ids in the answer text."""
+(labeled by its sub-question); synthesize the final answer across all of them."""
 
 #: Prompt di default con ``bypass_rag`` attivo, quando il tenant non configura ``prompt_no_rag``.
 #: Stesso testo del ramo ``else`` di ``llm_response_node`` di agentic-rag-module, piu' le istruzioni per
-#: compilare ``OrchestratorOutput``: senza documenti ``used_document_ids`` resta vuoto.
+#: compilare ``OrchestratorOutput``.
 DEFAULT_BYPASS_RAG_PROMPT = """You are a helpful, concise assistant that provides accurate, clear, and self-contained answers without using external retrieval."""
 
 BYPASS_RAG_OUTPUT_ADDENDUM = """
 
 Answer from your own knowledge: you have no document tools in this configuration.
-Set `status` to "ok" and leave `used_document_ids` empty — there are no documents to cite."""
+Set `status` to "ok" — there are no documents to cite."""
 
 
 #: Tetto di ``max_parallel_subtasks``: oltre questo numero di Discovery in parallelo il tenant viene
@@ -193,20 +191,18 @@ def build_usage_limits(rag_configuration: dict) -> Optional[UsageLimits]:
 
 
 def _serialize_discovery(outcome, deps: AgenticDeps) -> dict:
-    """Esito Discovery → dict per l'orchestratore (id + contenuto, niente score; design §4). Con
-    ``retrieve_citations`` ogni documento porta il suo numero di fonte, assegnato qui, alla
-    consegna: con ``discover_many`` gli esiti si serializzano nell'ordine delle sotto-domande,
-    quindi anche i numeri."""
+    """Esito Discovery → dict per l'orchestratore (contenuto, niente score; design §4). Ogni
+    documento porta il suo numero di fonte, assegnato qui, alla consegna: con ``discover_many`` gli
+    esiti si serializzano nell'ordine delle sotto-domande, quindi anche i numeri. Niente id del
+    documento: il modello cita con il numero, e un id lungo davanti finiva copiato nel testo."""
     if isinstance(outcome, DiscoveryUnanswerable):
         return {"status": "unanswerable", "reason": outcome.reason, "documents": []}
     assert isinstance(outcome, DiscoveryResult)
-    numbered = bool(deps.llm_configuration.get("retrieve_citations"))
     return {
         "status": "ok",
         "documents": [
             {
-                **({"source": citations.source_number(deps, d.document_id)} if numbered else {}),
-                "document_id": d.document_id,
+                "source": citations.source_number(deps, d.document_id),
                 "content": d.content,
                 "title": d.title,
                 "domain": d.domain,
@@ -423,8 +419,8 @@ _ORCHESTRATOR_OUTPUT = TypeAdapter(OrchestratorOutput)
 
 def _text_answer(ctx: RunContext[AgenticDeps], text: str) -> OrchestratorOutput:
     """Risposta in testo invece che con ``final_result`` → ``OrchestratorOutput`` con status "ok".
-    Con ``retrieve_citations`` le fonti vengono dai soli marcatori ``[n]``; senza, il prompt non li
-    chiede e una risposta in testo non ha fonti, finche' non arriva la #2779. Un testo che e' il
+    Con ``retrieve_citations`` le fonti vengono dai soli marcatori ``[n]``; senza, vengono da
+    ``used_sources``, che un testo non ha: la risposta non ha fonti. Un testo che e' il
     JSON del formato si legge come risposta strutturata; un testo vuoto e' un errore. In streaming
     il testo arriva all'utente a risposta finita (:func:`_answer_pieces`)."""
     text = text.strip()
@@ -692,8 +688,8 @@ async def run_orchestrator(
     """
     Esegue l'orchestratore su una domanda utente.
 
-    Ritorna ``(OrchestratorOutput, list[DocumentRef], result)``: il secondo elemento risolve
-    ``used_document_ids`` sui candidati Discovery accumulati (per l'evento SSE DOCUMENT).
+    Ritorna ``(OrchestratorOutput, list[DocumentRef], result)``: il secondo elemento sono le fonti
+    citate dai marcatori ``[n]`` della risposta (per gli eventi SSE SOURCES e DOCUMENT).
     ``message_history`` = history PydanticAI (ripresa conversazione). ``model`` override per i test.
     """
     deps.question = question
@@ -717,7 +713,6 @@ async def run_orchestrator(
     output = result.output
     refs = citations.cited_refs(deps, output)
     logger.debug(
-        f"[orchestrator] done status={output.status} "
-        f"used_ids={output.used_document_ids} refs={len(refs)}"
+        f"[orchestrator] done status={output.status} refs={len(refs)}"
     )
     return output, refs, result

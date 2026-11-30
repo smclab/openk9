@@ -106,7 +106,7 @@ def test_the_sub_questions_run_together(monkeypatch):
     assert peak[0] == 2
     subtasks = returned[0]["subtasks"]
     assert [s["subtask"] for s in subtasks] == ["bando A", "bando B"]
-    assert [s["documents"][0]["document_id"] for s in subtasks] == ["bando A", "bando B"]
+    assert [s["documents"][0]["content"] for s in subtasks] == ["testo bando A", "testo bando B"]
 
 
 def test_sub_questions_over_the_limit_are_dropped_and_reported(monkeypatch):

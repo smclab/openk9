@@ -356,10 +356,10 @@ async def run_discovery(
     result = await agent.run(prompt, deps=deps, usage=usage, conversation_id=deps.chat_id)
     output = result.output
 
-    # accumula i candidati ricchi (score/title/url/domain) per risolvere used_document_ids →
-    # DocumentRef nell'evento SSE DOCUMENT (mantiene la parità dell'evento con oggi). Un documento
-    # gia' consegnato da un'altra delega del turno unisce i chunk, non li sostituisce: il Verifier
-    # giudica su questo testo, e l'orchestratore li ha letti tutti.
+    # accumula i candidati ricchi (score/title/url/domain) per risolvere le fonti citate →
+    # DocumentRef negli eventi SSE SOURCES e DOCUMENT (mantiene la parità dell'evento con oggi).
+    # Un documento gia' consegnato da un'altra delega del turno unisce i chunk, non li sostituisce:
+    # il Verifier giudica su questo testo, e l'orchestratore li ha letti tutti.
     for rec in store.by_id.values():
         merge_record(deps.discovered, rec)
 
@@ -429,7 +429,7 @@ async def run_parallel_discovery(
     return outcomes
 
 
-def resolve_document_refs(deps: AgenticDeps, used_document_ids: list[str]) -> list[DocumentRef]:
+def resolve_document_refs(deps: AgenticDeps, document_ids: list[str]) -> list[DocumentRef]:
     """Risolve gli id citati dall'orchestratore in ``DocumentRef`` (per l'evento SSE DOCUMENT).
 
     Un documento che il turno non ha trovato, ma che sta nella lista delle fonti della
@@ -437,7 +437,7 @@ def resolve_document_refs(deps: AgenticDeps, used_document_ids: list[str]) -> li
     """
     refs: list[DocumentRef] = []
     seen: set[str] = set()
-    for doc_id in used_document_ids:
+    for doc_id in document_ids:
         if doc_id in seen:
             continue
         seen.add(doc_id)

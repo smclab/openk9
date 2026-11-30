@@ -72,8 +72,8 @@ class AgenticDeps:
     usage: RunUsage = field(default_factory=RunUsage)
     #: funzione di retrieval principale; iniettabile per i test (default: OpenSearch reale)
     retrieve_fn: Callable[..., list[dict]] = retrieval.retrieve_documents
-    #: accumulatore run-scoped dei candidati scoperti (id -> record) per risolvere used_document_ids
-    #: → DocumentRef nell'evento SSE DOCUMENT. Popolato dal Discovery ad ogni delega.
+    #: accumulatore run-scoped dei candidati scoperti (id -> record) per risolvere le fonti citate
+    #: → DocumentRef negli eventi SSE SOURCES e DOCUMENT. Popolato dal Discovery ad ogni delega.
     discovered: dict = field(default_factory=dict)
     #: id dei documenti consegnati all'orchestratore (selezionati dal Discovery), in ordine di
     #: consegna: sono il contesto su cui il Verifier giudica la risposta. ``discovered`` contiene

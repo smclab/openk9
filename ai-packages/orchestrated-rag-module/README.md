@@ -61,11 +61,11 @@ Each event is a JSON object with a `chunk` and a `type`.
 | Type        | When                                  | `chunk`                                                        |
 |-------------|---------------------------------------|----------------------------------------------------------------|
 | `STATUS`    | before `START`, once per phase        | the phase of the turn, see below                               |
-| `SOURCES`   | before `START`, when sources were delivered and `retrieve_citations` is on | every delivered source: `ordinal`, `document_id`, `title`, `url` |
 | `START`     | before the first piece of the answer  | empty                                                          |
 | `CHUNK`     | while the answer is written           | a piece of the answer, with the `[n]` markers of its sources when `retrieve_citations` is on |
 | `REPLACE`   | after the answer, with the Verifier, when it rejected the answer and the correction passed the output guardrail | the whole corrected answer, which replaces the text of the `CHUNK` events |
 | `VERIFICATION` | after the answer (and its `REPLACE`), with the Verifier, for an answer with status `ok` | the verdict on the answer the user keeps: `outcome` is `verified`, `rejected` (with the reason of the Verifier in `reason`) or `verifier_error` (the Verifier failed; `reason` is `null`) |
+| `SOURCES`   | after the answer and its verdict, when it cites sources and `retrieve_citations` is on | every cited source: `ordinal`, `document_id`, `title`, `url` |
 | `TITLE`     | after the answer and its verdict, first turn of a logged user's chat | the generated title             |
 | `DOCUMENT`  | after the answer and its verdict, one per cited source | `ordinal` and `citations` (quotes) when `retrieve_citations` is on, `score`, `title`, `url`, `domain` |
 | `GUARDRAIL` | instead of the answer, when the input guardrail blocks the question | `Guardrail violation`            |
@@ -125,7 +125,8 @@ there, `retrieve_citations` is a field of the LLM configuration, not of the
 RAG configuration: it turns on together the `[n]` markers, the `SOURCES`
 event and the quotes on the `DOCUMENT` events. With it off the answer has no
 marker and the `DOCUMENT` events are the documents the orchestrator declares
-it used, with no `ordinal`. One difference on the output guardrail: the answer streams in
+it used, by source number in `used_sources`, with no `ordinal`. With it on an
+answer without markers falls back to `used_sources` too. One difference on the output guardrail: the answer streams in
 pieces of 40 characters rather than in the tokens of the provider, so the same
 `output_guardrail_chunk_interval` checks about ten times less often; lower it
 to keep the frequency.

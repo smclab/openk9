@@ -139,12 +139,9 @@ class OrchestratorOutput(BaseModel):
 
     status: Literal["ok", "unanswerable"]
     message: str
-    used_document_ids: list[str] = Field(
+    used_sources: list[int] = Field(
         default_factory=list,
-        description=(
-            "id effettivamente citati nel comporre la risposta; risolti a DocumentRef (via i "
-            "risultati Discovery accumulati) per l'evento SSE DOCUMENT"
-        ),
+        description="the source numbers of the documents your answer takes its statements from",
     )
     citations: dict[str, list[str]] = Field(
         default_factory=dict,
@@ -153,6 +150,21 @@ class OrchestratorOutput(BaseModel):
             "only when the instructions ask for them"
         ),
     )
+
+    @field_validator("used_sources", mode="before")
+    @classmethod
+    def lenient_used_sources(cls, v):
+        # as the quotes: a malformed list is dropped, not allowed to fail the turn; a number
+        # written as "[3]" or "3" still counts (the numbers are checked against the sources)
+        if not isinstance(v, list):
+            return []
+        numbers = []
+        for item in v:
+            try:
+                numbers.append(int(str(item).strip("[] ")))
+            except ValueError:
+                continue
+        return numbers
 
     @field_validator("citations", mode="before")
     @classmethod

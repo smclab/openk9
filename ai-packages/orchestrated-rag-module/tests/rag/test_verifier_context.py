@@ -208,3 +208,12 @@ def test_with_bypass_rag_the_answer_streams_even_with_the_verifier_on(monkeypatc
     answer = [e for e in events if e["type"] != "STATUS"]
     assert [e["type"] for e in answer] == ["START", "CHUNK", "END"]
     assert answer[1]["chunk"] == "risposta libera"
+
+
+def test_the_verifier_gets_the_used_sources_as_cited():
+    """With ``retrieve_citations`` off the answer names its sources in ``used_sources`` only."""
+    deps = _deps()
+    deps.sources[1] = {"document_id": "id-8834", "title": "Manuale ferie", "url": None}
+    output = OrchestratorOutput(status="ok", message="Le ferie sono 26 giorni.", used_sources=[1])
+
+    assert verifier._cited_sources(deps, output) == "[1]"

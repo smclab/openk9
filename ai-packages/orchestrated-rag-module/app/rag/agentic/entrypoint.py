@@ -213,7 +213,6 @@ async def verification_events(turn: dict, *, deps: AgenticDeps, guard: dict):
     """
     if not orchestrator.verifier_enabled(deps.rag_configuration) or turn["output"].status != "ok":
         return
-    sources = citations.sources(deps)
 
     async def passes_guardrail(text: str) -> bool:
         return await streaming.passes_output_guardrail(text, **guard)
@@ -222,10 +221,8 @@ async def verification_events(turn: dict, *, deps: AgenticDeps, guard: dict):
         output=turn["output"], result=turn["result"], deps=deps, passes_guardrail=passes_guardrail
     )
     if replaced:
+        # the SOURCES of the correction come after the verdict, from its refs
         turn.update(output=output, result=result, refs=citations.cited_refs(deps, output))
-        # the correction may have searched again: its new sources come before its text
-        if (numbered := citations.sources(deps)) != sources:
-            yield json.dumps({"chunk": numbered, "type": "SOURCES"})
         yield json.dumps({"chunk": output.message, "type": "REPLACE"})
     turn["verification"] = verification
     yield json.dumps({"chunk": verification, "type": "VERIFICATION"})
@@ -296,7 +293,7 @@ async def media_only_turn(
         usage=deps.usage,
         conversation_id=deps.chat_id,
     )
-    output = OrchestratorOutput(status="ok", message=result.output, used_document_ids=document_ids)
+    output = OrchestratorOutput(status="ok", message=result.output)
 
     async def post_stream():
         refs = discovery.resolve_document_refs(deps, document_ids)
@@ -497,7 +494,6 @@ async def run_turn(
                 deltas=streaming.deltas_from_message(output.message),
                 rag_type=rag_type,
                 post_stream=post_stream,
-                sources=lambda: citations.sources(deps),
                 after_answer=lambda: verification_events(turn, deps=deps, guard=guard),
                 **guard,
             ):
@@ -532,7 +528,6 @@ async def run_turn(
                     deltas=streaming.coalesce(orchestrator_stream.deltas()),
                     rag_type=rag_type,
                     post_stream=post_stream,
-                    sources=lambda: citations.sources(deps),
                     after_answer=after_answer,
                     **guard,
                 ):

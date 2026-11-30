@@ -18,9 +18,10 @@
 
 A source gets its number when it is delivered to the orchestrator, one per document for the turn,
 also across delegations and in a fan-out, where the order of the sub-questions decides. The
-markers decide which sources the answer used: SOURCES before the answer lists all the delivered
-ones, the DOCUMENT events only the marked ones, with their number and the quotes that are really
-in them. The saved turn keeps both, so that a reopened chat renders the same ``[n]``.
+markers decide which sources the answer used, and ``used_sources`` when the answer has none or
+``retrieve_citations`` is off: SOURCES after the answer and the DOCUMENT events list only the cited
+ones, with their number and the quotes that are really in them (#2779). The saved turn keeps both,
+so that a reopened chat renders the same ``[n]``.
 """
 
 import asyncio
@@ -70,7 +71,7 @@ def _delivered(deps, *documents):
 
 def _output(message, used=(), quotes=None):
     return OrchestratorOutput(
-        status="ok", message=message, used_document_ids=list(used), citations=quotes or {}
+        status="ok", message=message, used_sources=list(used), citations=quotes or {}
     )
 
 
@@ -124,13 +125,14 @@ def test_in_a_fan_out_the_order_of_the_sub_questions_decides(monkeypatch):
     asyncio.run(orchestrator.run_orchestrator(question="confronta", deps=deps, model=model))
 
     numbers = [
-        [(d["document_id"], d["source"]) for d in subtask["documents"]]
+        [(d["content"], d["source"]) for d in subtask["documents"]]
         for subtask in returned[0]["subtasks"]
     ]
     assert numbers == [[("a", 1), ("faq", 2)], [("b", 3), ("faq", 2)]]
 
 
-def test_with_the_flag_off_the_documents_get_no_number(monkeypatch):
+def test_with_the_flag_off_the_documents_keep_their_number_and_hide_their_id(monkeypatch):
+    """The model names its sources by number in ``used_sources`` also with the flag off."""
     async def fake_discovery(*, request, deps, **_):
         return DiscoveryResult(documents=[DiscoveredDocument(document_id="a", content="a")])
 
@@ -141,9 +143,9 @@ def test_with_the_flag_off_the_documents_get_no_number(monkeypatch):
     asyncio.run(orchestrator.run_orchestrator(question="bando", deps=deps, model=model))
 
     delivered = returned[0]["subtasks"][0]["documents"]
-    assert [d["document_id"] for d in delivered] == ["a"]
-    assert "source" not in delivered[0]
-    assert citations.sources(deps) == []
+    assert [d["source"] for d in delivered] == [1]
+    assert "document_id" not in delivered[0]
+    assert [s["document_id"] for s in citations.sources(deps)] == ["a"]
 
 
 def test_the_prompt_asks_for_the_markers_and_the_quotes_only_when_wanted():
@@ -231,7 +233,7 @@ def test_the_markers_decide_the_cited_sources():
     _delivered(deps, ("a", "testo a"), ("faq", "testo faq"), ("b", "testo b"))
 
     refs = citations.cited_refs(
-        deps, _output("Il bando B scade il 15 [3]. Il bando A il 30 [1].", used=["faq"])
+        deps, _output("Il bando B scade il 15 [3]. Il bando A il 30 [1].", used=[2])
     )
 
     assert [(r.document_id, r.ordinal) for r in refs] == [("a", 1), ("b", 3)]
@@ -246,13 +248,20 @@ def test_an_invented_number_cites_nothing():
     assert [r.document_id for r in refs] == ["a"]
 
 
-def test_an_answer_without_markers_falls_back_to_the_used_documents():
+def test_an_answer_without_markers_falls_back_to_the_used_sources():
     deps = _deps(CITED)
     _delivered(deps, ("a", "testo a"), ("b", "testo b"))
 
-    refs = citations.cited_refs(deps, _output("Nessun marcatore.", used=["b"]))
+    refs = citations.cited_refs(deps, _output("Nessun marcatore.", used=[2]))
 
-    assert [(r.document_id, r.ordinal) for r in refs] == [("b", None)]
+    assert [(r.document_id, r.ordinal) for r in refs] == [("b", 2)]
+
+
+def test_an_answer_without_markers_nor_used_sources_cites_no_source():
+    deps = _deps(CITED)
+    _delivered(deps, ("a", "testo a"))
+
+    assert citations.cited_refs(deps, _output("Nessun marcatore.")) == []
 
 
 def test_a_sentence_removed_in_repair_takes_its_source_away():
@@ -287,13 +296,13 @@ def test_only_the_quotes_really_in_the_source_are_kept():
     ]
 
 
-def test_with_the_flag_off_the_used_documents_are_cited_without_number():
+def test_with_the_flag_off_the_used_sources_are_cited_without_number():
     """A marker written anyway decides nothing: the sources are the declared ones."""
     deps = _deps()
-    deps.discovered.update({"a": {"content": "testo a"}, "b": {"content": "testo b"}})
+    _delivered(deps, ("a", "testo a"), ("b", "testo b"))
 
     refs = citations.cited_refs(
-        deps, _output("Dal 1995 [1].", used=["b"], quotes={"1": ["testo a"]})
+        deps, _output("Dal 1995 [1].", used=[2], quotes={"1": ["testo a"]})
     )
 
     assert [(r.document_id, r.ordinal, r.quotes) for r in refs] == [("b", None, None)]
@@ -376,9 +385,9 @@ def test_sources_lists_every_delivered_source():
     ]
 
 
-def _stream(sources):
+def _stream(refs):
     async def post_stream():
-        return None, False, []
+        return None, False, refs
 
     async def collect():
         return [
@@ -387,22 +396,30 @@ def _stream(sources):
                 deltas=streaming.deltas_from_message("risposta [1]"),
                 rag_type="CHAT_RAG",
                 post_stream=post_stream,
-                sources=lambda: sources,
             )
         ]
 
     return asyncio.run(collect())
 
 
-def test_the_sources_come_before_the_answer():
-    events = _stream([{"ordinal": 1, "document_id": "a", "title": "A", "url": None}])
+def test_the_cited_sources_follow_the_answer():
+    """The markers decide the cited sources, and a streamed text is complete only at its end."""
+    events = _stream([DocumentRef(document_id="a", title="A", ordinal=1)])
 
-    assert [e["type"] for e in events] == ["STATUS", "SOURCES", "START", "CHUNK", "END"]
-    assert events[1]["chunk"][0]["ordinal"] == 1
+    assert [e["type"] for e in events] == [
+        "STATUS",
+        "START",
+        "CHUNK",
+        "SOURCES",
+        "DOCUMENT",
+        "END",
+    ]
+    assert events[3]["chunk"] == [{"ordinal": 1, "document_id": "a", "title": "A", "url": None}]
 
 
 def test_no_sources_no_sources_event():
     assert "SOURCES" not in [e["type"] for e in _stream([])]
+    assert "SOURCES" not in [e["type"] for e in _stream([DocumentRef(document_id="a")])]
 
 
 # --------------------------------------------------------------------------- #

@@ -219,7 +219,8 @@ def test_a_text_answer_is_logged_and_left_on_the_span_of_the_turn(caplog, spans)
         evaluations.record_turn(span, question="q", response=ANSWER, deps=deps, used_rag=True)
 
     assert any("testo libero" in record.getMessage() for record in caplog.records)
-    assert not any("retrieve_citations" in record.getMessage() for record in caplog.records)
+    # the quotes are not lost: with the flag off none were asked for
+    assert not any("citazioni testuali" in record.getMessage() for record in caplog.records)
     (span,) = spans.get_finished_spans()
     assert span.attributes["orchestrator.text_answer"] is True
 

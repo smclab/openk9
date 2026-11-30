@@ -78,7 +78,7 @@ def test_the_tenant_adds_an_instruction_to_the_orchestrator():
     assert prompt.startswith(orchestrator.ORCHESTRATOR_SYSTEM_PROMPT)
     assert prompt.rstrip().endswith(ORCHESTRATOR_TEXT)
     # the default rules of delegation and output stay
-    assert "Fill `used_document_ids`" in prompt
+    assert "Set status:" in prompt
 
 
 def test_the_tenant_adds_an_instruction_to_every_discovery():

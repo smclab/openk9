@@ -32,6 +32,7 @@ errore di grounding.
 
 from pydantic_ai import Agent
 
+from app.rag.agentic import citations
 from app.rag.agentic.contracts import (
     OrchestratorOutput,
     VerificationFailed,
@@ -44,8 +45,8 @@ from app.utils.logger import get_logger
 logger = get_logger(__name__)
 
 VERIFIER_SYSTEM_PROMPT = """You are a Verifier for a document RAG system. You are given a user
-question, a proposed answer, the ids the answer claims to cite, and the full content of the
-documents the answer was written from.
+question, a proposed answer, the source numbers the answer cites with its [n] markers, and the full
+content of the documents the answer was written from, each with its source number.
 
 Your only job is grounding: check that every substantive claim of the answer is supported by the
 documents.
@@ -57,7 +58,8 @@ documents.
 - Judge only against the documents. Do not use your own knowledge: do not reject a date because it
   looks in the future, or a fact because you believe it is different.
 - Do not reject an answer for being incomplete. Missing details are not a grounding error.
-- Cited ids must be among the provided documents.
+- Cited source numbers must be among the provided documents, unless an earlier answer of the
+  conversation cites them.
 - The conversation so far, when given, is the context of the question: a follow-up question may
   only make sense with it. A claim that repeats what an earlier answer of the conversation says is
   supported.
@@ -100,13 +102,24 @@ def _render_conversation(messages) -> str:
     return "\n".join(lines)
 
 
+def _cited_sources(deps: AgenticDeps, output: OrchestratorOutput) -> str:
+    """Le fonti che la risposta cita, con i marcatori ``[n]`` o in ``used_sources``, come le
+    sceglie ``cited_refs``: le stesse che vede l'utente."""
+    cited = set(citations.cited_numbers(deps, output)[0])
+    return ", ".join(f"[{n}]" for n in sorted(cited & deps.sources.keys())) or "none"
+
+
 def _render_documents(deps: AgenticDeps) -> str:
     """I documenti consegnati all'orchestratore, interi: il Verifier deve giudicare sullo stesso
-    contesto da cui la risposta e' stata scritta, non su un estratto."""
+    contesto da cui la risposta e' stata scritta, non su un estratto. Ognuno con il suo numero di
+    fonte, quello dei marcatori, e non con l'id."""
+    number_of = {source["document_id"]: n for n, source in deps.sources.items()}
     lines = []
     for doc_id in deps.delivered_ids:
         rec = deps.discovered.get(doc_id, {})
-        lines.append(f"[{doc_id}] {rec.get('title') or ''}\n{rec.get('content') or ''}")
+        lines.append(
+            f"[source {number_of.get(doc_id)}] {rec.get('title') or ''}\n{rec.get('content') or ''}"
+        )
     return "\n\n".join(lines) if lines else "(no documents available)"
 
 
@@ -124,7 +137,7 @@ async def verify(
         (f"Conversation so far:\n{conversation}\n\n" if conversation else "")
         + f"User question:\n{deps.question}\n\n"
         f"Proposed answer:\n{output.message}\n\n"
-        f"Cited document ids: {output.used_document_ids}\n\n"
+        f"Cited sources: {_cited_sources(deps, output)}\n\n"
         f"Documents:\n{_render_documents(deps)}"
     )
     logger.debug(f"[verifier] verifica risposta per q={deps.question!r}")

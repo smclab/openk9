@@ -17,11 +17,6 @@
 """
 Sources numbered with markers in the answer, with the contract of agentic-rag-module.
 
-All of it only when the tenant turns ``retrieve_citations`` on. With the flag off the documents
-get no number, the answer carries no marker, no SOURCES event is sent and the DOCUMENT events
-are the ``used_document_ids`` of the answer: a client that does not render the markers would
-show them as text.
-
 - Every document delivered to the orchestrator gets a source number when it is
   first delivered, one per document for the whole conversation: a document that
   a later delegation or a later turn delivers again keeps its number. The
@@ -29,11 +24,17 @@ show them as text.
   ``n``.
 - The source list of the conversation (number, document id, title, url) is
   saved with every turn and restored with the history: :func:`restore`.
-- Before the answer the SOURCES event lists every source of the conversation
-  with its number, so that a client can link ``[n]`` while the text arrives.
-- At the end the markers decide which sources the answer used: the DOCUMENT
-  events carry only those, each with its number and the quotes the answer took
-  from it. An answer with no marker falls back to ``used_document_ids``.
+- The answer names the sources it used by number, never by document id: it lists them in
+  ``used_sources``, and with ``retrieve_citations`` on it also ends each sentence taken from a
+  source with ``[n]``. With the flag on the markers decide which sources the answer used, and
+  an answer with no marker falls back to ``used_sources``: a chat whose earlier answers carry no
+  marker can lead the model to write none. With the flag off the answer carries no marker, as
+  in agentic-rag-module, and ``used_sources`` decides: a client that does not render the
+  markers would show them as text.
+- Only the cited sources reach the client. With the flag on the SOURCES event lists them, with
+  number, document id, title and url, and the DOCUMENT events carry each with its number and
+  the quotes the answer took from it. With the flag off there is no SOURCES event and the
+  DOCUMENT events carry neither number nor quotes.
 
 The numbers may have gaps: a delivered source the answer does not use keeps
 its number, as in agentic-rag-module.
@@ -71,10 +72,38 @@ List every number you marked and no other. Give the answer by calling the `final
 never as plain text: the quotes travel only in `citations`."""
 
 
+USED_SOURCES_INSTRUCTION = """ Also fill `used_sources` with the source numbers you marked."""
+
+USED_SOURCES_ONLY_INSTRUCTION = """
+
+Citing the sources: every document returned by `discover` has a `source` number. Write no source
+number, bracket or list of sources in the message. Fill `used_sources` with the source numbers of
+the documents your answer takes its statements from; use only the numbers returned by `discover`
+and never invent one."""
+
+
 def instructions(retrieve_citations: bool) -> str:
-    """The part of the orchestrator prompt about the markers and the quotes: none with the flag
-    off."""
-    return MARKERS_INSTRUCTION + QUOTES_INSTRUCTION if retrieve_citations else ""
+    """The part of the orchestrator prompt about the sources: with the flag on the markers, the
+    numbers in ``used_sources`` and the quotes, with the flag off the numbers only."""
+    if not retrieve_citations:
+        return USED_SOURCES_ONLY_INSTRUCTION
+    return MARKERS_INSTRUCTION + USED_SOURCES_INSTRUCTION + QUOTES_INSTRUCTION
+
+
+def cited_numbers(deps: AgenticDeps, output: OrchestratorOutput) -> tuple[list[int], str]:
+    """The source numbers the answer cites, in the order it names them, and where they come
+    from: the ``[n]`` markers with ``retrieve_citations`` on, when the answer has any, otherwise
+    ``used_sources``. The numbers are not checked against the source list here."""
+    marked = list(dict.fromkeys(int(n) for n in MARKER.findall(output.message or "")))
+    if deps.llm_configuration.get("retrieve_citations"):
+        if marked:
+            return marked, "markers"
+        if output.used_sources:
+            logger.info("[citations] no marker in the answer: sources from used_sources")
+    elif marked:
+        # not asked for with the flag off: counted, and shown as they are
+        logger.warning(f"[citations] markers {marked} with retrieve_citations off")
+    return list(dict.fromkeys(output.used_sources)), "used_sources"
 
 
 def source_number(deps: AgenticDeps, document_id: str) -> int:
@@ -118,8 +147,7 @@ def restore(deps: AgenticDeps, saved) -> None:
 
 
 def sources(deps: AgenticDeps) -> list[dict]:
-    """The source list of the conversation in the order of the numbers: the chunk of the
-    SOURCES event, and what the turn saves."""
+    """The source list of the conversation in the order of the numbers: what the turn saves."""
     return [{"ordinal": ordinal, **deps.sources[ordinal]} for ordinal in sorted(deps.sources)]
 
 
@@ -161,24 +189,23 @@ def cited_refs(deps: AgenticDeps, output: OrchestratorOutput) -> list[DocumentRe
     With markers, the marked sources of the conversation in the order of their
     numbers, each with its number and quotes: also a source of an earlier turn
     that this one did not find again, with the title and url of the list.
-    Without, or with ``retrieve_citations`` off, the ``used_document_ids`` of
-    the answer, with no number.
+    Which ones :func:`cited_numbers` says; without any, none. With
+    ``retrieve_citations`` off the references carry no number.
     """
-    if not deps.llm_configuration.get("retrieve_citations"):
-        return discovery.resolve_document_refs(deps, output.used_document_ids)
+    numbered = bool(deps.llm_configuration.get("retrieve_citations"))
     by_ordinal = {ordinal: source["document_id"] for ordinal, source in deps.sources.items()}
+    numbers, origin = cited_numbers(deps, output)
     cited, invented = {}, []
-    for match in MARKER.finditer(output.message or ""):
-        ordinal = int(match.group(1))
+    for ordinal in numbers:
         if ordinal in by_ordinal:
             cited.setdefault(ordinal, by_ordinal[ordinal])
         elif ordinal not in invented:
             invented.append(ordinal)
     if invented:
         # a footnote leading nowhere: counted, not corrected
-        logger.warning(f"[citations] markers {invented} point to no source")
+        logger.warning(f"[citations] {origin} {invented} point to no source")
     if not cited:
-        return discovery.resolve_document_refs(deps, output.used_document_ids)
+        return []
     quotes = _valid_quotes(output.citations, cited, deps)
     refs = []
     for ordinal in sorted(cited):
@@ -188,8 +215,10 @@ def cited_refs(deps: AgenticDeps, output: OrchestratorOutput) -> list[DocumentRe
         else:
             # a source of an anonymous history whose client does not send the id: what it sent
             ref = DocumentRef(title=source["title"], url=source["url"])
-        ref.ordinal = ordinal
-        ref.quotes = quotes.get(ordinal, [])
+        if numbered:
+            # with the flag off the client gets neither number nor quotes, as before the markers
+            ref.ordinal = ordinal
+            ref.quotes = quotes.get(ordinal, [])
         refs.append(ref)
     logger.debug(f"[citations] {len(cited)} of {len(by_ordinal)} delivered sources cited")
     return refs

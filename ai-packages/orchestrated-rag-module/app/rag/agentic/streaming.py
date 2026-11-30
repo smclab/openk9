@@ -16,8 +16,8 @@
 #
 
 """
-SSE events of an answer, with the protocol of agentic-rag-module: ``SOURCES``,
-``START``, ``CHUNK``, ``DOCUMENT``, ``CANCEL``, ``ERROR`` and ``END``, plus
+SSE events of an answer, with the protocol of agentic-rag-module: ``START``,
+``CHUNK``, ``SOURCES``, ``DOCUMENT``, ``CANCEL``, ``ERROR`` and ``END``, plus
 ``STATUS``, the phase of the turn before the answer starts: ``planning``,
 ``discovering``, ``retrieving``, ``generating``. With the Verifier,
 ``VERIFICATION`` and ``REPLACE`` come after the answer.
@@ -101,6 +101,16 @@ async def coalesce(deltas, size: int = CHUNK_SIZE):
             buffer = buffer[size:]
     if buffer:
         yield buffer
+
+
+def sources_chunk(refs) -> list[dict]:
+    """The cited sources with their number, document id, title and url: the chunk of the
+    SOURCES event. Known only once the text is complete, from its markers."""
+    return [
+        {"ordinal": ref.ordinal, "document_id": ref.document_id, "title": ref.title, "url": ref.url}
+        for ref in refs
+        if ref.ordinal is not None
+    ]
 
 
 def document_events(refs) -> Iterable[str]:
@@ -232,12 +242,11 @@ async def stream_answer(
     scope_check: Optional[Callable[[str], Awaitable[str]]] = None,
     scope_gate_prefix_chars: int = 250,
     scope_gate_redirect_message: str = "",
-    sources: Optional[Callable[[], list]] = None,
     after_answer: Optional[Callable[[], AsyncIterator[str]]] = None,
 ):
     """
-    Stream the answer: STATUS ``generating``, SOURCES, START, the CHUNK events,
-    then TITLE, DOCUMENT and END.
+    Stream the answer: STATUS ``generating``, START, the CHUNK events, then
+    SOURCES, TITLE, DOCUMENT and END.
 
     With the output guardrail the CHUNK events pass its checks first: an answer
     it blocks ends with a CANCEL event, and ``post_stream`` is not called, so
@@ -254,12 +263,12 @@ async def stream_answer(
         as 1, which holds the text back until it is checked.
     :param output_check: ``(answer, stage) -> category or NONE``, for types 1 and 2.
     :param scope_check: ``(answer prefix) -> VALID or OFF_SCOPE``, for type 3.
-    :param sources: Returns the numbered sources of the turn, read when the
-        answer starts: they are all known by then, since the tool round ends
-        before the model writes.
     :param after_answer: Yields the events that come once the text is complete
         and before ``post_stream``: the verdict of the Verifier and its
         replacement answer. Not called for a blocked answer.
+
+    The SOURCES event lists the sources the answer cites, which its markers
+    decide: it follows the text, since a streamed answer is complete only there.
     """
     yield status_event("generating")
     if output_guardrail_type is not None and output_guardrail_type not in (1, 2, 3):
@@ -279,8 +288,6 @@ async def stream_answer(
         scope_gate_redirect_message=scope_gate_redirect_message,
     ):
         if start:
-            if sources is not None and (numbered := sources()):
-                yield _sse(numbered, "SOURCES")
             yield _sse("", "START")
             start = False
         yield event
@@ -292,6 +299,8 @@ async def stream_answer(
             yield event
     title, emit_title, refs = await post_stream()
 
+    if numbered := sources_chunk(refs):
+        yield _sse(numbered, "SOURCES")
     if emit_title and title:
         yield _sse(title, "TITLE")
     if rag_type != "SIMPLE_GENERATE":

@@ -20,6 +20,8 @@ The list (number, document id, title, url) is saved with every turn and reloaded
 history; a chat saved before the list existed rebuilds it from the search results in its history,
 and an anonymous user's from the sources of the ``chatHistory`` the client sends. A follow-up
 answered without a search cites the sources of the list, with their title and link (#2778).
+The sources come only from the ``[n]`` markers: the client and the Verifier get the cited ones,
+and the model never sees a document id (#2779).
 
 The turns run in process: the real orchestrator and Discovery with a scripted model, a stub
 retrieval and a fake OpenSearch for the saved chat.
@@ -73,12 +75,21 @@ def discovery_model() -> FunctionModel:
     return FunctionModel(model)
 
 
-def orchestrator_model(message: str, *, search: bool = True, seen: list = None) -> FunctionModel:
+def orchestrator_model(
+    message: str, *, search: bool = True, seen: list = None, verifier_prompts: list = None
+) -> FunctionModel:
     """An orchestrator that calls ``discover`` once (unless ``search`` is off) and answers
-    ``message``. ``seen`` collects the results of ``discover`` the model is shown."""
+    ``message``. ``seen`` collects the results of ``discover`` the model is shown. The same model
+    judges as Verifier, when it is on: it approves, and ``verifier_prompts`` collects what it
+    was asked."""
 
     def decide(messages, info: AgentInfo):
         last = messages[-1].parts[-1]
+        approve = next((t for t in info.output_tools if "VerificationOk" in t.name), None)
+        if approve is not None:
+            if verifier_prompts is not None:
+                verifier_prompts.append(last.content)
+            return approve.name, {"status": "ok"}
         if last.part_kind == "tool-return" and seen is not None:
             seen.append(last.content)
         if search and last.part_kind != "tool-return":
@@ -96,7 +107,9 @@ def orchestrator_model(message: str, *, search: bool = True, seen: list = None) 
     return FunctionModel(function, stream_function=stream_function)
 
 
-def deps_for(found, message, *, search=True, seen=None, **rag_configuration):
+def deps_for(
+    found, message, *, search=True, seen=None, verifier_prompts=None, **rag_configuration
+):
     """The deps of a turn whose search finds the documents ``found``."""
     return AgenticDeps(
         rag_configuration={"enable_intent_detection": False, **rag_configuration},
@@ -105,7 +118,9 @@ def deps_for(found, message, *, search=True, seen=None, **rag_configuration):
         grpc_host_datasource="ds:9000",
         grpc_host_embedding="em:9000",
         tenant_id="t1",
-        orchestrator_model=orchestrator_model(message, search=search, seen=seen),
+        orchestrator_model=orchestrator_model(
+            message, search=search, seen=seen, verifier_prompts=verifier_prompts
+        ),
         discovery_model=discovery_model(),
         retrieve_fn=lambda **_: [dict(DOCUMENTS[document_id]) for document_id in found],
     )
@@ -335,9 +350,9 @@ def test_an_anonymous_history_with_document_ids_keeps_the_numbers():
         chat_id=None,
     )
 
-    assert [(d["document_id"], d["source"]) for d in seen[0]["documents"]] == [
-        ("contratto", 2),
-        ("regolamento", 3),
+    assert [(d["title"], d["source"]) for d in seen[0]["documents"]] == [
+        ("Contratto", 2),
+        ("Regolamento formazione", 3),
     ]
     assert [e["chunk"].get("ordinal") for e in events if e["type"] == "DOCUMENT"] == [2, 3]
 
@@ -435,3 +450,103 @@ def test_a_marker_out_of_the_list_still_points_to_no_source(monkeypatch, caplog)
 
     assert documents(events) == [MANUALE_REF]
     assert "markers [4] point to no source" in caplog.text
+
+
+# --------------------------------------------------------------------------- #
+# #2779: the sources in one place, the markers                                #
+# --------------------------------------------------------------------------- #
+THREE_SOURCES = ["manuale", "contratto", "regolamento"]
+
+
+def sources_event(events):
+    return [e["chunk"] for e in events if e["type"] == "SOURCES"]
+
+
+def test_the_sources_shown_are_the_cited_ones(monkeypatch):
+    """Scenario: le fonti mostrate sono quelle citate."""
+    store = _store(monkeypatch, FakeOpenSearch())
+
+    events = run_turn(deps_for(THREE_SOURCES, "Le ferie sono 26 giorni [1]."), store, 1)
+
+    assert sources_event(events) == [
+        [
+            {
+                "ordinal": 1,
+                "document_id": "manuale",
+                "title": "Manuale ferie",
+                "url": "https://intranet/manuale-ferie",
+            }
+        ]
+    ]
+    assert documents(events) == [MANUALE_REF]
+
+
+def test_with_the_verifier_the_sources_shown_are_the_cited_ones(monkeypatch):
+    store = _store(monkeypatch, FakeOpenSearch())
+
+    events = run_turn(
+        deps_for(THREE_SOURCES, "Le ferie sono 26 giorni [1].", enable_verifier=True), store, 1
+    )
+
+    assert [[s["ordinal"] for s in chunk] for chunk in sources_event(events)] == [[1]]
+    assert documents(events) == [MANUALE_REF]
+
+
+def test_the_verifier_checks_the_sources_the_user_sees(monkeypatch):
+    """Scenario: il Verifier controlla le stesse fonti che vede l'utente."""
+    store = _store(monkeypatch, FakeOpenSearch())
+    prompts = []
+
+    run_turn(
+        deps_for(
+            THREE_SOURCES,
+            "Le ferie sono 26 giorni [1].",
+            verifier_prompts=prompts,
+            enable_verifier=True,
+        ),
+        store,
+        1,
+    )
+
+    assert "Cited sources: [1]\n" in prompts[0]
+    assert "[source 1] Manuale ferie" in prompts[0]
+    assert not any(document_id in prompts[0] for document_id in THREE_SOURCES)
+
+
+def test_an_answer_without_markers_has_no_sources(monkeypatch):
+    client = FakeOpenSearch()
+    store = _store(monkeypatch, client)
+
+    events = run_turn(deps_for(THREE_SOURCES, "Le ferie sono 26 giorni."), store, 1)
+
+    assert sources_event(events) == []
+    assert documents(events) == []
+    assert saved_values(client)["context"] == []
+
+
+def test_the_model_sees_source_numbers_not_document_ids(monkeypatch):
+    store = _store(monkeypatch, FakeOpenSearch())
+    seen = []
+
+    run_turn(deps_for(THREE_SOURCES, "Ferie [1].", seen=seen), store, 1)
+
+    assert [sorted(d) for d in seen[0]["documents"]] == [
+        ["content", "domain", "source", "title"]
+    ] * 3
+    assert not any(document_id in json.dumps(seen) for document_id in THREE_SOURCES)
+
+
+def test_used_document_ids_left_the_output_and_the_prompt():
+    from app.rag.agentic import orchestrator
+    from app.rag.agentic.contracts import OrchestratorOutput
+
+    prompts = [
+        orchestrator._build_system_prompt(bypass_rag=False, prompt_no_rag=None),
+        orchestrator._build_system_prompt(
+            bypass_rag=False, prompt_no_rag=None, parallel_discovery=True
+        ),
+        orchestrator._build_system_prompt(bypass_rag=True, prompt_no_rag=None),
+    ]
+
+    assert "used_document_ids" not in OrchestratorOutput.model_json_schema()["properties"]
+    assert not any("used_document_ids" in prompt for prompt in prompts)
