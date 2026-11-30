@@ -95,10 +95,8 @@ CONTENT_POLICY_MARKERS = (
 )
 
 
-async def generate_title(
-    model, question: str, answer: str, usage=None, conversation_id=None
-) -> str:
-    """A short title for the first exchange of a chat."""
+async def generate_title(model, question: str, usage=None, conversation_id=None) -> str:
+    """A short title for the first question of a chat."""
     from pydantic_ai import Agent
 
     agent = Agent(
@@ -106,13 +104,11 @@ async def generate_title(
         name="title",
         output_type=str,
         system_prompt=(
-            "Generate a short conversation title (a few words, no quotes) for the exchange "
+            "Generate a short conversation title (a few words, no quotes) for the question "
             "the user provides. Reply with the title only."
         ),
     )
-    result = await agent.run(
-        f"User: {question}\nAI: {answer}", usage=usage, conversation_id=conversation_id
-    )
+    result = await agent.run(f"User: {question}", usage=usage, conversation_id=conversation_id)
     return (result.output or "").strip()
 
 
@@ -124,18 +120,23 @@ async def resolve_conversation_title(
     user_id,
     chat_id,
     question: str,
-    answer: str,
     usage=None,
 ):
     """
     Return ``(title, emit_title)`` for a turn.
 
-    The first turn of a chat of a logged user gets a generated title, sent as
-    the TITLE event. With the generation disabled the title falls back to the
-    question, or the chat list would show the chat without one.
+    The first turn of a chat of a logged user gets a title generated from the
+    question, sent as the TITLE event. With the generation disabled, or failed,
+    the title falls back to the question, or the chat list would show the chat
+    without one.
     """
     if enabled and chat_sequence_number == 1 and user_id and chat_id:
-        return await generate_title(model, question, answer, usage, conversation_id=chat_id), True
+        try:
+            return await generate_title(model, question, usage, conversation_id=chat_id), True
+        except Exception as e:  # noqa: BLE001
+            # a failed title costs the title, not the turn the user has already read
+            context = log_context(user_id=user_id, chat_id=chat_id)
+            logger.warning(f"[title] failed, the question is the title: {e!r} {context}")
     if chat_sequence_number == 1 and user_id:
         return question.strip('"'), False
     return None, False
@@ -355,149 +356,159 @@ async def run_turn(
             yield json.dumps({"chunk": "", "type": "END"})
             return
 
-    # The synchronous calls of the turn (OpenSearch, gRPC) run in a thread: on the event loop
-    # they would stop every other request of the process until they return.
-    message_history = (
-        await asyncio.to_thread(store.load_message_history, chat_id)
-        if chat_sequence_number > 1
-        else []
-    )
-    guard = output_guardrail_options(guardrails_configuration, search_text=search_text, deps=deps)
-
-    async def finish_turn(output, refs, result, evaluation_fields=None, verification=None):
-        """Title and save once the answer is complete: after the CHUNK events and the verdict."""
-        title, emit_title = await resolve_conversation_title(
+    # The title comes from the question alone, so it is written while the
+    # answer is: when the answer is complete it is usually ready. The task dies
+    # with the turn, whether it fails, is blocked or the client goes away.
+    title_task = asyncio.ensure_future(
+        resolve_conversation_title(
             deps.orchestrator_model,
             enabled=enable_conversation_title,
             chat_sequence_number=chat_sequence_number,
             user_id=user_id,
             chat_id=chat_id,
             question=search_text,
-            answer=output.message,
             usage=deps.usage,
         )
-        await asyncio.to_thread(
-            store.save_turn,
-            chat_id=chat_id,
-            chat_sequence_number=chat_sequence_number,
-            original_query=search_text,
-            current_query=search_text,
-            response=output.message,
-            conversation_title=title,
-            retrieve_from_uploaded_documents=retrieve_from_uploaded_documents,
-            used_document_refs=refs,
-            message_history=result.all_messages(),
-            evaluation_fields=evaluation_fields,
-            verification=verification,
+    )
+    try:
+        # The synchronous calls of the turn (OpenSearch, gRPC) run in a thread: on the event loop
+        # they would stop every other request of the process until they return.
+        message_history = (
+            await asyncio.to_thread(store.load_message_history, chat_id)
+            if chat_sequence_number > 1
+            else []
         )
-        record_turn(
-            turn_span,
-            question=search_text,
-            response=output.message,
-            deps=deps,
-            used_rag=deps.discoveries_run > 0,
+        guard = output_guardrail_options(
+            guardrails_configuration, search_text=search_text, deps=deps
         )
-        return title, emit_title, refs
 
-    if media_only:
-        async for event in media_only_turn(
-            rag_type=rag_type,
-            deps=deps,
-            message_history=message_history,
-            finish_turn=finish_turn,
-            guard=guard,
-        ):
-            yield event
-        return
-
-    # One queue for the events produced outside this generator: the phases the
-    # tools publish and, on the streaming path, the whole answer. A single queue
-    # keeps the order by construction: the phases of the tools always come
-    # before the first CHUNK, because the tool round ends before the model
-    # starts writing. "planning" is the only phase that is true before the run
-    # starts; the tools publish "discovering" and "retrieving" when they really
-    # run, so a turn that does not search does not announce a search.
-    events: asyncio.Queue = asyncio.Queue()
-    deps.status_sink = lambda phase: events.put_nowait(streaming.status_event(phase))
-    yield streaming.status_event("planning")
-    if not real_time_evaluation:
-        await detect_intent(rag_type=rag_type, search_text=search_text, deps=deps)
-
-    if real_time_evaluation:
-        running = asyncio.ensure_future(
-            orchestrator.run_orchestrator(
-                question=search_text, deps=deps, message_history=message_history
+        async def finish_turn(output, refs, result, evaluation_fields=None, verification=None):
+            """Title and save once the answer is complete: after the CHUNK events and the verdict."""
+            title, emit_title = await title_task
+            await asyncio.to_thread(
+                store.save_turn,
+                chat_id=chat_id,
+                chat_sequence_number=chat_sequence_number,
+                original_query=search_text,
+                current_query=search_text,
+                response=output.message,
+                conversation_title=title,
+                retrieve_from_uploaded_documents=retrieve_from_uploaded_documents,
+                used_document_refs=refs,
+                message_history=result.all_messages(),
+                evaluation_fields=evaluation_fields,
+                verification=verification,
             )
-        )
-        async for event in streaming.relay_until(events, running):
-            yield event
-        output, refs, result = await running
-        turn = {"output": output, "refs": refs, "result": result}
-
-        yield streaming.status_event("evaluating")
-        evaluation_fields = await evaluation.run_evaluations(
-            question=search_text,
-            output=output,
-            deps=deps,
-            used_rag=deps.discoveries_run > 0,
-        )
-
-        async def post_stream():
-            return await finish_turn(
-                turn["output"],
-                turn["refs"],
-                turn["result"],
-                evaluation_fields,
-                turn.get("verification"),
+            record_turn(
+                turn_span,
+                question=search_text,
+                response=output.message,
+                deps=deps,
+                used_rag=deps.discoveries_run > 0,
             )
+            return title, emit_title, refs
 
-        async for event in streaming.stream_answer(
-            deltas=streaming.deltas_from_message(output.message),
-            rag_type=rag_type,
-            post_stream=post_stream,
-            sources=lambda: citations.sources(deps),
-            after_answer=lambda: verification_events(turn, deps=deps, guard=guard),
-            **guard,
-        ):
-            yield event
-        return
+        if media_only:
+            async for event in media_only_turn(
+                rag_type=rag_type,
+                deps=deps,
+                message_history=message_history,
+                finish_turn=finish_turn,
+                guard=guard,
+            ):
+                yield event
+            return
 
-    # ``stream_orchestrator`` runs the whole tool round inside ``__aenter__``: entering it
-    # here would block this generator until the search is over, and the phases
-    # would come out all together, after the fact. The whole stream, context
-    # manager included, runs in a task, and this generator relays the queue.
-    async def produce():
-        async with orchestrator.stream_orchestrator(
-            question=search_text, deps=deps, message_history=message_history
-        ) as orchestrator_stream:
-            turn = {}
+        # One queue for the events produced outside this generator: the phases the
+        # tools publish and, on the streaming path, the whole answer. A single queue
+        # keeps the order by construction: the phases of the tools always come
+        # before the first CHUNK, because the tool round ends before the model
+        # starts writing. "planning" is the only phase that is true before the run
+        # starts; the tools publish "discovering" and "retrieving" when they really
+        # run, so a turn that does not search does not announce a search.
+        events: asyncio.Queue = asyncio.Queue()
+        deps.status_sink = lambda phase: events.put_nowait(streaming.status_event(phase))
+        yield streaming.status_event("planning")
+        if not real_time_evaluation:
+            await detect_intent(rag_type=rag_type, search_text=search_text, deps=deps)
 
-            async def after_answer():
-                output, refs, result = await orchestrator_stream.finalize()
-                turn.update(output=output, refs=refs, result=result)
-                async for event in verification_events(turn, deps=deps, guard=guard):
-                    yield event
+        if real_time_evaluation:
+            running = asyncio.ensure_future(
+                orchestrator.run_orchestrator(
+                    question=search_text, deps=deps, message_history=message_history
+                )
+            )
+            async for event in streaming.relay_until(events, running):
+                yield event
+            output, refs, result = await running
+            turn = {"output": output, "refs": refs, "result": result}
+
+            yield streaming.status_event("evaluating")
+            evaluation_fields = await evaluation.run_evaluations(
+                question=search_text,
+                output=output,
+                deps=deps,
+                used_rag=deps.discoveries_run > 0,
+            )
 
             async def post_stream():
                 return await finish_turn(
                     turn["output"],
                     turn["refs"],
                     turn["result"],
-                    verification=turn.get("verification"),
+                    evaluation_fields,
+                    turn.get("verification"),
                 )
 
             async for event in streaming.stream_answer(
-                deltas=streaming.coalesce(orchestrator_stream.deltas()),
+                deltas=streaming.deltas_from_message(output.message),
                 rag_type=rag_type,
                 post_stream=post_stream,
                 sources=lambda: citations.sources(deps),
-                after_answer=after_answer,
+                after_answer=lambda: verification_events(turn, deps=deps, guard=guard),
                 **guard,
             ):
-                events.put_nowait(event)
+                yield event
+            return
 
-    async for event in streaming.relay_until(events, asyncio.ensure_future(produce())):
-        yield event
+        # ``stream_orchestrator`` runs the whole tool round inside ``__aenter__``: entering it
+        # here would block this generator until the search is over, and the phases
+        # would come out all together, after the fact. The whole stream, context
+        # manager included, runs in a task, and this generator relays the queue.
+        async def produce():
+            async with orchestrator.stream_orchestrator(
+                question=search_text, deps=deps, message_history=message_history
+            ) as orchestrator_stream:
+                turn = {}
+
+                async def after_answer():
+                    output, refs, result = await orchestrator_stream.finalize()
+                    turn.update(output=output, refs=refs, result=result)
+                    async for event in verification_events(turn, deps=deps, guard=guard):
+                        yield event
+
+                async def post_stream():
+                    return await finish_turn(
+                        turn["output"],
+                        turn["refs"],
+                        turn["result"],
+                        verification=turn.get("verification"),
+                    )
+
+                async for event in streaming.stream_answer(
+                    deltas=streaming.coalesce(orchestrator_stream.deltas()),
+                    rag_type=rag_type,
+                    post_stream=post_stream,
+                    sources=lambda: citations.sources(deps),
+                    after_answer=after_answer,
+                    **guard,
+                ):
+                    events.put_nowait(event)
+
+        async for event in streaming.relay_until(events, asyncio.ensure_future(produce())):
+            yield event
+    finally:
+        title_task.cancel()
 
 
 def render_token_usage(usage, model_name) -> str:

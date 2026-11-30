@@ -187,7 +187,6 @@ def test_the_instructions_of_the_requests_are_not_saved():
 def _title(**kwargs):
     kwargs.setdefault("enabled", False)
     kwargs.setdefault("question", "Come funziona?")
-    kwargs.setdefault("answer", "risposta")
     return asyncio.run(resolve_conversation_title(None, **kwargs))
 
 

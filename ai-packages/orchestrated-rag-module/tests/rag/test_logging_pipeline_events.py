@@ -216,7 +216,7 @@ def test_the_other_agents_of_the_turn_add_to_the_same_bill():
     deps.usage.incr(RunUsage(requests=3))
     title_model = FunctionModel(lambda messages, info: ModelResponse(parts=[TextPart("Orari")]))
 
-    asyncio.run(entrypoint.generate_title(title_model, QUERY, ANSWER, usage=deps.usage))
+    asyncio.run(entrypoint.generate_title(title_model, QUERY, usage=deps.usage))
 
     assert deps.usage.requests == 4
 
