@@ -75,6 +75,11 @@ SEARCH_LIMIT_REACHED = (
     "the candidates already returned, or return DiscoveryUnanswerable."
 )
 
+SEARCH_ALREADY_DONE = (
+    "You already ran this search in this turn, with the same text and filters: it would return "
+    "the same results. Search again only with different terms."
+)
+
 
 #: Caratteri dei chunk trovati che l'anteprima di un candidato mostra al Discovery.
 PREVIEW_CHARS = 800
@@ -192,16 +197,28 @@ def _build_discovery_agent(model, store: _CandidateStore, deps: AgenticDeps) -> 
         if store.searches >= MAX_RETRIEVER_CALLS:
             logger.debug(f"[discovery] tool=retriever tetto di {MAX_RETRIEVER_CALLS} ricerche raggiunto")
             return SEARCH_LIMIT_REACHED
-        store.searches += 1
 
         # validazione domini a runtime: scarta quelli inventati (design §4.2)
         domains = None
         if request.domains:
             valid = [d for d in request.domains if d in ctx.deps.allowed_domains]
             domains = valid or None
+        filter_domains = resolve_filter_domains(ctx.deps, domains)
+
+        # una ricerca identica (stesso testo, a meno di maiuscole e spazi, e stessi filtri) gia'
+        # fatta nel turno darebbe gli stessi risultati: non si riesegue e non consuma il tetto
+        search_key = (
+            " ".join(request.question.casefold().split()),
+            tuple(sorted(filter_domains or [])),
+            repr(ctx.deps.datasource_ids),
+            repr(ctx.deps.filter_tokens),
+        )
+        if search_key in ctx.deps.searches_done:
+            logger.debug(f"[discovery] tool=retriever ricerca gia' fatta q={request.question!r}")
+            return SEARCH_ALREADY_DONE
+        store.searches += 1
 
         ctx.deps.emit_status("retrieving")
-        filter_domains = resolve_filter_domains(ctx.deps, domains)
         # NB: top_k/range/chunk_window vengono da RAGConfiguration, non dall'LLM
         records = await asyncio.to_thread(
             ctx.deps.retrieve_fn,
@@ -217,6 +234,7 @@ def _build_discovery_agent(model, store: _CandidateStore, deps: AgenticDeps) -> 
             **ctx.deps.request_search_args,
             **ctx.deps.retrieve_top_k_args(),
         )
+        ctx.deps.searches_done.add(search_key)
         logger.debug(
             f"[discovery] tool=retriever q={request.question!r} "
             f"domains={request.domains} -> {len(records)} candidati"

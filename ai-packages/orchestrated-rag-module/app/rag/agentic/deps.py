@@ -84,6 +84,9 @@ class AgenticDeps:
     source_ordinals: dict = field(default_factory=dict)
     #: sotto-domande delegate al Discovery in questo turno (tetto: ``MAX_DISCOVERIES_PER_TURN``)
     discoveries_run: int = 0
+    #: ricerche del retriever fatte in questo turno (testo normalizzato e filtri): una ricerca
+    #: identica non si riesegue
+    searches_done: set = field(default_factory=set)
     #: token stimati dei documenti gia' consegnati all'orchestratore in questo turno
     delivered_tokens: float = 0.0
     #: sink delle fasi STATUS, iniettato dall'entrypoint. I tool (``discover``, ``retriever``)

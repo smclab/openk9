@@ -134,7 +134,9 @@ def test_a_document_delivered_twice_keeps_both_chunks():
             selection = next(t for t in info.output_tools if "Selection" in t.name)
             selected = DiscoverySelection(document_ids=["doc-1"]).model_dump()
             return ModelResponse(parts=[ToolCallPart(selection.name, selected)])
-        return ModelResponse(parts=[ToolCallPart("retriever", {"question": "premi"})])
+        # ogni delega cerca la sua sotto-domanda: una ricerca identica non si riesegue (#2794)
+        question = messages[0].parts[-1].content
+        return ModelResponse(parts=[ToolCallPart("retriever", {"question": question})])
 
     async def two_delegations():
         for question in ("premi", "certificazioni"):
