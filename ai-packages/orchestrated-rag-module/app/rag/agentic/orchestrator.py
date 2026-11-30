@@ -37,8 +37,9 @@ from typing import Optional
 
 from pydantic_ai import Agent, RunContext
 from pydantic_ai.usage import RunUsage, UsageLimits
+from pydantic_core import to_json
 
-from app.rag.agentic import citations, discovery, verifier
+from app.rag.agentic import citations, discovery, retrieval, verifier
 from app.rag.agentic.contracts import (
     DiscoveryResult,
     DiscoveryUnanswerable,
@@ -531,6 +532,23 @@ def _orchestrator_for(deps: AgenticDeps, model=None) -> Agent:
     )
 
 
+def _count_prompt_tokens(deps: AgenticDeps, question: str, message_history) -> None:
+    """Stima i token che l'orchestratore rilegge a ogni richiesta del turno (istruzioni, domanda,
+    history) in ``deps.prompt_tokens``, da cui parte il budget di contesto del turno. Stessa stima
+    del retrieval (``retrieval.TOKEN_SIZE``); la history si misura sul suo JSON, che conta per
+    eccesso anche la struttura dei messaggi."""
+    cfg = deps.rag_configuration
+    instructions = _build_system_prompt(
+        bypass_rag=bool(cfg.get("bypass_rag")),
+        prompt_no_rag=cfg.get("prompt_no_rag"),
+        parallel_discovery=bool(cfg.get("parallel_discovery")),
+        retrieve_citations=bool(deps.llm_configuration.get("retrieve_citations")),
+        tenant_prompt=cfg.get("orchestrator_prompt"),
+    )
+    chars = len(instructions) + len(question or "") + len(to_json(message_history or []))
+    deps.prompt_tokens = chars / retrieval.TOKEN_SIZE
+
+
 @asynccontextmanager
 async def stream_orchestrator(
     *,
@@ -545,6 +563,7 @@ async def stream_orchestrator(
     """
     deps.question = question
     deps.message_history = list(message_history or [])
+    _count_prompt_tokens(deps, question, message_history)
     spent = RunUsage()
     try:
         async with _orchestrator_for(deps, model).run_stream(
@@ -577,6 +596,7 @@ async def run_orchestrator(
     """
     deps.question = question
     deps.message_history = list(message_history or [])
+    _count_prompt_tokens(deps, question, message_history)
     # The Discovery shares the usage of the run: it is the whole bill of the orchestrator.
     # A usage of its own, not deps.usage, so that its request limit counts its own requests only;
     # added in a finally, so that a run stopped by its limit is billed too.

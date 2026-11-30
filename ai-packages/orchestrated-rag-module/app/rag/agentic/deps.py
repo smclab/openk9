@@ -89,6 +89,9 @@ class AgenticDeps:
     searches_done: set = field(default_factory=set)
     #: token stimati dei documenti gia' consegnati all'orchestratore in questo turno
     delivered_tokens: float = 0.0
+    #: token stimati di istruzioni, domanda e history, che l'orchestratore rilegge a ogni
+    #: richiesta del turno: il budget di contesto del turno parte da qui
+    prompt_tokens: float = 0.0
     #: sink delle fasi STATUS, iniettato dall'entrypoint. I tool (``discover``, ``retriever``)
     #: girano dentro ``agent.run``, parecchi frame sotto il generator che produce gli eventi SSE:
     #: non possono cederli direttamente, quindi li consegnano qui. ``None`` (default) = nessun

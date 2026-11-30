@@ -293,7 +293,9 @@ def _within_turn_budget(documents: list, deps: AgenticDeps) -> list:
 
     Il tetto del retrieval vale per una ricerca; l'orchestratore riceve i documenti di tutte le
     deleghe del turno (fino a ``MAX_DISCOVERIES_PER_TURN``), quindi la somma va limitata a parte,
-    alla stessa quota del ``context_window`` del modello. Senza ``context_window`` non c'e' tetto.
+    alla stessa quota del ``context_window`` del modello. Il budget parte da ``prompt_tokens``:
+    l'orchestratore rilegge anche istruzioni e history, che per un utente loggato porta il testo
+    dei documenti dei turni prima. Senza ``context_window`` non c'e' tetto.
     """
     context_window = deps.llm_configuration.get("context_window") or 0
     if not context_window:
@@ -302,7 +304,7 @@ def _within_turn_budget(documents: list, deps: AgenticDeps) -> list:
     kept = []
     for document in documents:
         tokens = len(document.content) / retrieval.TOKEN_SIZE
-        if deps.delivered_tokens + tokens > budget:
+        if deps.prompt_tokens + deps.delivered_tokens + tokens > budget:
             logger.info(
                 f"[discovery] budget di contesto del turno ({int(budget)} token): "
                 f"{len(documents) - len(kept)} documenti non consegnati"
