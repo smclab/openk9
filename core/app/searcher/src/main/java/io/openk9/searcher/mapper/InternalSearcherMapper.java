@@ -45,6 +45,11 @@ public interface InternalSearcherMapper {
 	SuggestionsResponse toSuggestionsResponse(
 		io.openk9.searcher.grpc.SuggestionsResponse result);
 
+	/**
+	 * @deprecated Query Analysis, with Annotator and Rule, will be removed in
+	 *             a future release.
+	 */
+	@Deprecated(forRemoval = true)
 	io.openk9.searcher.queryanalysis.QueryAnalysisResponse toQueryAnalysisResponse(
 		QueryAnalysisResponse queryAnalysisResponse);
 

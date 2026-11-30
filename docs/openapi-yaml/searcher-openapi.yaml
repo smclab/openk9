@@ -251,6 +251,9 @@ paths:
   /api/searcher/v1/query-analysis:
     post:
       operationId: query-analysis
+      description: "Deprecated: Query Analysis will be removed in a future release,\
+        \ use /v1/autocomplete instead."
+      deprecated: true
       tags:
       - Query Analysis API
       requestBody:

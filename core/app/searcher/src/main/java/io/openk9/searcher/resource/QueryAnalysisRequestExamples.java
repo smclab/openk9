@@ -17,6 +17,12 @@
 
 package io.openk9.searcher.resource;
 
+/**
+ * @deprecated Query Analysis, with Annotator and Rule, will be removed in a
+ *             future release. Use the autocomplete endpoint for
+ *             autocompletion; the search endpoint applies the autocorrection.
+ */
+@Deprecated(forRemoval = true)
 public class QueryAnalysisRequestExamples {
 
     public static final String SIMPLE_QUERY_ANALYSIS_REQUEST =

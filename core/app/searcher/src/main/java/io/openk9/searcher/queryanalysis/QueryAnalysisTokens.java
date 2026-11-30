@@ -26,6 +26,12 @@ import lombok.Data;
 import lombok.EqualsAndHashCode;
 import lombok.NoArgsConstructor;
 
+/**
+ * @deprecated Query Analysis, with Annotator and Rule, will be removed in a
+ *             future release. Use the autocomplete endpoint for
+ *             autocompletion; the search endpoint applies the autocorrection.
+ */
+@Deprecated(forRemoval = true)
 @Data
 @Builder
 @NoArgsConstructor

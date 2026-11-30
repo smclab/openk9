@@ -146,6 +146,9 @@ public class SearchResource {
 	private static final String BEARER_PREFIX = "Bearer ";
 	private static final int NONE_STATUS_CODE = 0;
 	private static final int NOT_FOUND_STATUS_CODE = 404;
+	private static final String QUERY_ANALYSIS_DEPRECATED =
+		"The query-analysis endpoint is deprecated and will be removed in a "
+		+ "future release: use the autocomplete endpoint instead";
 	private static final Pattern i18nHighlithKeyPattern = Pattern.compile(
 		"\\.i18n\\..{5,}$|\\.base$");
 	private static final Logger log = Logger.getLogger(SearchResource.class);
@@ -608,7 +611,18 @@ public class SearchResource {
 			);
 	}
 
-	@Operation(operationId = "query-analysis")
+	/**
+	 * @deprecated Query Analysis, with Annotator and Rule, will be removed in
+	 *             a future release. Use {@link #autocomplete} for
+	 *             autocompletion; {@link #search} applies the autocorrection.
+	 */
+	@Deprecated(forRemoval = true)
+	@Operation(
+		operationId = "query-analysis",
+		deprecated = true,
+		description = "Deprecated: Query Analysis will be removed in a future "
+			+ "release, use /v1/autocomplete instead."
+	)
 	@Tag(name = "Query Analysis API", description = "Performs sematic query analysis on search query, as well as provides autocomplete suggestions.")
 	@APIResponses(value = {
 			@APIResponse(
@@ -649,6 +663,8 @@ public class SearchResource {
 	@Produces(MediaType.APPLICATION_JSON)
 	public Uni<io.openk9.searcher.queryanalysis.QueryAnalysisResponse> queryAnalysis(
 		io.openk9.searcher.queryanalysis.QueryAnalysisRequest searchRequest) {
+
+		log.warn(QUERY_ANALYSIS_DEPRECATED);
 
 		QueryAnalysisRequest queryAnalysisRequest =
 			getQueryAnalysisRequest(searchRequest);
