@@ -98,6 +98,9 @@ class AgenticDeps:
     #: token stimati di istruzioni, domanda e history, che l'orchestratore rilegge a ogni
     #: richiesta del turno: il budget di contesto del turno parte da qui
     prompt_tokens: float = 0.0
+    #: l'orchestratore ha risposto in testo invece che con ``final_result`` (#2796): finisce
+    #: sullo span del turno
+    text_answer: bool = False
     #: sink delle fasi STATUS, iniettato dall'entrypoint. I tool (``discover``, ``retriever``)
     #: girano dentro ``agent.run``, parecchi frame sotto il generator che produce gli eventi SSE:
     #: non possono cederli direttamente, quindi li consegnano qui. ``None`` (default) = nessun

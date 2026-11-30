@@ -63,7 +63,8 @@ copied verbatim word for word and no longer than 25 words: never merge two passa
 sentence, never rewrite them, and never quote something your answer does not say. Give one quote
 per source unless the answer takes two distinct statements from it, and if there is no second
 passage you can copy word for word, give one only: a quote you had to compose is worse than none.
-List every number you marked and no other."""
+List every number you marked and no other. Give the answer by calling the `final_result` tool,
+never as plain text: the quotes travel only in `citations`."""
 
 
 def instructions(retrieve_citations: bool) -> str:

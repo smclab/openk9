@@ -85,6 +85,7 @@ def record_turn(span, *, question: str, response: str, deps, used_rag: bool) -> 
         ),
     )
     span.set_attribute("output.mime_type", "application/json")
+    span.set_attribute("orchestrator.text_answer", deps.text_answer)
 
 
 class ClassificationEnum(str, Enum):

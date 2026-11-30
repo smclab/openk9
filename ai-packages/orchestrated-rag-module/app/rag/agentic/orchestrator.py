@@ -35,7 +35,8 @@ llm_response`` di agentic-rag-module.
 from contextlib import asynccontextmanager
 from typing import Optional
 
-from pydantic_ai import Agent, RunContext
+from pydantic import TypeAdapter, ValidationError
+from pydantic_ai import Agent, ModelRetry, RunContext, TextOutput
 from pydantic_ai.usage import RunUsage, UsageLimits
 from pydantic_core import to_json
 
@@ -326,7 +327,11 @@ def build_orchestrator(
     agent = Agent(
         model,
         name="orchestrator",
-        output_type=MarkedOrchestratorOutput if retrieve_citations else OrchestratorOutput,
+        # anche il testo: Ollama non ha tool_choice, e il modello risponde spesso in testo
+        output_type=[
+            MarkedOrchestratorOutput if retrieve_citations else OrchestratorOutput,
+            TextOutput(_text_answer),
+        ],
         deps_type=AgenticDeps,
         # instructions e non system prompt: arrivano a ogni turno, anche con una cronologia che
         # non ha il prompt (un turno con la sola immagine, la cronologia mandata dal client)
@@ -410,6 +415,48 @@ def build_orchestrator(
             }
 
     return agent
+
+
+_ORCHESTRATOR_OUTPUT = TypeAdapter(OrchestratorOutput)
+
+
+def _text_answer(ctx: RunContext[AgenticDeps], text: str) -> OrchestratorOutput:
+    """Risposta in testo invece che con ``final_result`` → ``OrchestratorOutput`` con status "ok":
+    le fonti vengono dai soli marcatori ``[n]``. Un testo che e' il JSON del formato si legge come
+    risposta strutturata; un testo vuoto e' un errore. In streaming viene chiamata anche sul testo
+    parziale, dove un ``ModelRetry`` salta solo quel frammento."""
+    text = text.strip()
+    if not text:
+        raise ModelRetry("Empty answer: answer the question.")
+    if text.startswith("{"):
+        try:
+            output = _ORCHESTRATOR_OUTPUT.validate_json(
+                text, experimental_allow_partial="trailing-strings" if ctx.partial_output else False
+            )
+        except ValidationError:
+            if ctx.partial_output:
+                raise ModelRetry("incomplete JSON")
+        else:
+            if not ctx.partial_output:
+                _log_text_answer(ctx.deps, structured=True)
+            return output
+    if not ctx.partial_output:
+        _log_text_answer(ctx.deps, structured=False)
+    return OrchestratorOutput(status="ok", message=text)
+
+
+def _log_text_answer(deps: AgenticDeps, *, structured: bool) -> None:
+    """La risposta e' arrivata in testo: nel log e, con ``deps.text_answer``, sullo span del
+    turno. Le citazioni testuali viaggiano solo in ``citations``, che un testo semplice non ha."""
+    deps.text_answer = True
+    context = log_context(tenant_id=deps.tenant_id, user_id=deps.user_id, chat_id=deps.chat_id)
+    kind = "JSON del formato" if structured else "testo semplice"
+    logger.info(f"[orchestrator] risposta in testo libero ({kind}) {context}")
+    if not structured and deps.llm_configuration.get("retrieve_citations"):
+        logger.warning(
+            "[orchestrator] risposta in testo libero: citazioni testuali (retrieve_citations) "
+            f"perse {context}"
+        )
 
 
 #: Esiti del Verifier nell'evento VERIFICATION e nel turno salvato.

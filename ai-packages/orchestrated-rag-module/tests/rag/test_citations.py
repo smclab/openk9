@@ -193,7 +193,10 @@ def test_the_answer_field_follows_the_flag(retrieve_citations):
     agent = orchestrator._orchestrator_for(
         _deps(llm_configuration={"retrieve_citations": retrieve_citations}), model="test"
     )
-    message = agent.output_json_schema()["properties"]["message"]
+    schema = agent.output_json_schema()
+    # with the text answer accepted the schema is a union: the structured output is the object
+    structured = next(s for s in schema.get("anyOf", [schema]) if s.get("type") == "object")
+    message = structured["properties"]["message"]
 
     assert ("square brackets" in message.get("description", "")) is retrieve_citations
 
