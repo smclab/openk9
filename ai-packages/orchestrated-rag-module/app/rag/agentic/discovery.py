@@ -91,10 +91,22 @@ class _CandidateStore:
 
     by_id: dict = field(default_factory=dict)
     searches: int = 0
+    #: chunk di ogni documento (id -> chiavi :func:`chunk_key`), da segnare come consegnati
+    chunk_keys: dict = field(default_factory=dict)
 
     def add_many(self, records: list[dict]) -> None:
         for rec in records:
             merge_record(self.by_id, rec)
+            self.chunk_keys.setdefault(rec.get("document_id"), set()).add(chunk_key(rec))
+
+
+def chunk_key(rec: dict) -> tuple:
+    """Identita' di un chunk nel turno: documento e testo.
+
+    Non ``chunk_idx``: la ricerca testuale non lo porta (il record e' il ``rawContent`` dell'intero
+    documento) e le finestre di ``chunk_window`` lo perdono nel merge. Il testo vale per ogni tipo
+    di ricerca, ed e' quello che l'orchestratore legge e il budget conta."""
+    return rec.get("document_id"), rec.get("content") or ""
 
 
 def merge_record(by_id: dict, rec: dict) -> None:
@@ -253,6 +265,8 @@ def _build_discovery_agent(model, store: _CandidateStore, deps: AgenticDeps) -> 
             f"[retriever] retrieved {len(records)} docs domains={filter_domains} "
             f"media={'yes' if ctx.deps.media else 'no'} {context}"
         )
+        # i chunk gia' consegnati in questo turno non tornano fra i candidati
+        records = [rec for rec in records if chunk_key(rec) not in ctx.deps.delivered_chunks]
         store.add_many(records)
 
         # espone all'LLM SOLO id + anteprima (niente score: confonde il modello, design §4)
@@ -362,6 +376,7 @@ async def run_discovery(
     for doc in selected.documents:
         if doc.document_id not in deps.delivered_ids:
             deps.delivered_ids.append(doc.document_id)
+        deps.delivered_chunks.update(store.chunk_keys.get(doc.document_id, ()))
     logger.debug(
         f"[discovery] esito=SELECTION scelti={len(output.document_ids)} "
         f"validati={len(selected.documents)} docs="

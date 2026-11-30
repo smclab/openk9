@@ -79,6 +79,9 @@ class AgenticDeps:
     #: consegna: sono il contesto su cui il Verifier giudica la risposta. ``discovered`` contiene
     #: anche i candidati scartati, che l'orchestratore non ha mai visto.
     delivered_ids: list[str] = field(default_factory=list)
+    #: chunk gia' consegnati all'orchestratore in questo turno, come ``(document_id, content)``
+    #: (vedi :func:`discovery.chunk_key`): le ricerche successive li escludono dai candidati
+    delivered_chunks: set = field(default_factory=set)
     #: numero di fonte di ogni documento consegnato all'orchestratore (id -> n), assegnato alla
     #: consegna e stabile nel turno: e' il ``[n]`` dei marcatori della risposta
     source_ordinals: dict = field(default_factory=dict)
