@@ -30,8 +30,8 @@ import logging
 
 import pytest
 from pydantic_ai.exceptions import UnexpectedModelBehavior
-from pydantic_ai.messages import ModelResponse, TextPart
-from pydantic_ai.models.function import AgentInfo, FunctionModel
+from pydantic_ai.messages import ModelResponse, TextPart, ToolCallPart
+from pydantic_ai.models.function import AgentInfo, DeltaToolCall, FunctionModel
 
 from app.rag import evaluations
 from app.rag.agentic import citations, orchestrator
@@ -40,6 +40,7 @@ from app.rag.agentic.deps import AgenticDeps
 from tests.rag.test_evaluation import spans  # noqa: F401 (fixture)
 
 ANSWER = "Hai 26 giorni di ferie [1]."
+_ANSWER_ARGS = json.dumps({"status": "ok", "message": ANSWER, "used_document_ids": []})
 
 
 def _deps(llm_configuration=None, **rag_configuration):
@@ -106,14 +107,32 @@ def test_a_text_answer_is_the_answer():
     assert len(calls) == 1  # no retry: the answer is generated once
 
 
-def test_a_streamed_text_answer_is_the_answer():
-    deltas, output, refs = _stream(
-        _deps({"retrieve_citations": True}), _streamed_text_model("Hai 26 giorni ", "di ferie [1].")
-    )
+PREAMBLE = "Cerco nei documenti le informazioni richieste."
 
-    assert "".join(deltas) == ANSWER
+
+def test_in_streaming_a_preamble_before_a_tool_call_is_not_the_answer():
+    """Streaming closes the turn at the first text: if the text were an answer there, a preamble
+    written before a tool call would become the answer, and the search would start after it."""
+
+    async def stream_function(messages, info: AgentInfo):
+        yield PREAMBLE
+        yield {0: DeltaToolCall(name=info.output_tools[0].name, json_args=_ANSWER_ARGS)}
+
+    deltas, output, _ = _stream(_deps(), FunctionModel(stream_function=stream_function))
+
     assert (output.status, output.message) == ("ok", ANSWER)
-    assert [(r.document_id, r.ordinal) for r in refs] == [("ferie", 1)]
+    assert PREAMBLE not in "".join(deltas)
+
+
+def test_a_preamble_before_a_tool_call_is_not_the_answer():
+    def model(messages, info: AgentInfo) -> ModelResponse:
+        return ModelResponse(
+            parts=[TextPart(PREAMBLE), ToolCallPart(info.output_tools[0].name, _ANSWER_ARGS)]
+        )
+
+    output, _, _ = _run(_deps(), FunctionModel(model))
+
+    assert (output.status, output.message) == ("ok", ANSWER)
 
 
 # --------------------------------------------------------------------------- #

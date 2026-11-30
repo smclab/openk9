@@ -308,9 +308,14 @@ def build_orchestrator(
     prompt_no_rag: Optional[str] = None,
     retrieve_citations: bool = False,
     tenant_prompt: Optional[str] = None,
+    allow_text: bool = True,
 ) -> Agent:
     """Crea l'Agent orchestratore con il tool di delega ``discover``. ``retries`` limita i
     tentativi di un output non valido, oltre a ``UsageLimits``.
+
+    Con ``allow_text`` una risposta in testo e' una risposta valida (:func:`_text_answer`). Lo
+    streaming lo spegne: ``run_stream`` chiude il turno al primo testo, quindi un preambolo scritto
+    prima di una chiamata a ``discover`` diventerebbe la risposta e la ricerca partirebbe dopo.
 
     Con ``parallel_discovery`` registra anche ``discover_many``, che delega fino a
     ``max_parallel_subtasks`` sotto-domande in parallelo, e aggiunge al prompt le istruzioni di
@@ -324,14 +329,14 @@ def build_orchestrator(
     resta spento (:func:`verifier_enabled`): giudica il grounding sui documenti consegnati, che
     senza retrieval non ci sono, quindi boccerebbe sempre.
     """
+    structured = MarkedOrchestratorOutput if retrieve_citations else OrchestratorOutput
     agent = Agent(
         model,
         name="orchestrator",
         # anche il testo: Ollama non ha tool_choice, e il modello risponde spesso in testo
-        output_type=[
-            MarkedOrchestratorOutput if retrieve_citations else OrchestratorOutput,
-            TextOutput(_text_answer),
-        ],
+        output_type=(
+            [structured, TextOutput(_text_answer)] if allow_text else structured
+        ),
         deps_type=AgenticDeps,
         # instructions e non system prompt: arrivano a ogni turno, anche con una cronologia che
         # non ha il prompt (un turno con la sola immagine, la cronologia mandata dal client)
@@ -423,25 +428,20 @@ _ORCHESTRATOR_OUTPUT = TypeAdapter(OrchestratorOutput)
 def _text_answer(ctx: RunContext[AgenticDeps], text: str) -> OrchestratorOutput:
     """Risposta in testo invece che con ``final_result`` → ``OrchestratorOutput`` con status "ok":
     le fonti vengono dai soli marcatori ``[n]``. Un testo che e' il JSON del formato si legge come
-    risposta strutturata; un testo vuoto e' un errore. In streaming viene chiamata anche sul testo
-    parziale, dove un ``ModelRetry`` salta solo quel frammento."""
+    risposta strutturata; un testo vuoto e' un errore. Solo fuori dallo streaming
+    (``allow_text`` di :func:`build_orchestrator`)."""
     text = text.strip()
     if not text:
         raise ModelRetry("Empty answer: answer the question.")
     if text.startswith("{"):
         try:
-            output = _ORCHESTRATOR_OUTPUT.validate_json(
-                text, experimental_allow_partial="trailing-strings" if ctx.partial_output else False
-            )
+            output = _ORCHESTRATOR_OUTPUT.validate_json(text)
         except ValidationError:
-            if ctx.partial_output:
-                raise ModelRetry("incomplete JSON")
+            pass
         else:
-            if not ctx.partial_output:
-                _log_text_answer(ctx.deps, structured=True)
+            _log_text_answer(ctx.deps, structured=True)
             return output
-    if not ctx.partial_output:
-        _log_text_answer(ctx.deps, structured=False)
+    _log_text_answer(ctx.deps, structured=False)
     return OrchestratorOutput(status="ok", message=text)
 
 
@@ -586,7 +586,7 @@ class OrchestratorStream:
         return self.output, self.refs, self.result
 
 
-def _orchestrator_for(deps: AgenticDeps, model=None) -> Agent:
+def _orchestrator_for(deps: AgenticDeps, model=None, *, allow_text=True) -> Agent:
     """L'orchestratore configurato dalla RAGConfiguration e dalla configurazione LLM del tenant."""
     cfg = deps.rag_configuration
     return build_orchestrator(
@@ -598,6 +598,7 @@ def _orchestrator_for(deps: AgenticDeps, model=None) -> Agent:
         prompt_no_rag=cfg.get("prompt_no_rag"),
         retrieve_citations=bool(deps.llm_configuration.get("retrieve_citations")),
         tenant_prompt=cfg.get("orchestrator_prompt"),
+        allow_text=allow_text,
     )
 
 
@@ -629,13 +630,16 @@ async def stream_orchestrator(
     """Variante **streaming** di :func:`run_orchestrator`: cede un :class:`OrchestratorStream`.
 
     Il Verifier, se attivo, giudica la risposta dopo lo streaming: :func:`verify_after_answer`.
+
+    Senza la risposta in testo (``allow_text=False``): ``run_stream`` chiude il turno al primo
+    testo, e un preambolo prima di una chiamata a ``discover`` diventerebbe la risposta.
     """
     deps.question = question
     deps.message_history = list(message_history or [])
     _count_prompt_tokens(deps, question, message_history)
     spent = RunUsage()
     try:
-        async with _orchestrator_for(deps, model).run_stream(
+        async with _orchestrator_for(deps, model, allow_text=False).run_stream(
             question,
             deps=deps,
             message_history=message_history,
