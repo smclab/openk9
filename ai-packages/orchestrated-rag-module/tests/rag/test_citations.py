@@ -17,7 +17,7 @@
 """Sources numbered with ``[n]`` markers, with the contract of agentic-rag-module (#2329).
 
 A source gets its number when it is delivered to the orchestrator, one per document for the turn,
-also across delegations and in a fan-out, where the order of the sub-questions decides. The
+also across delegations and in parallel delegations, where the order of delivery decides. The
 markers decide which sources the answer used, and ``used_sources`` when the answer has none or
 ``retrieve_citations`` is off: SOURCES after the answer and the DOCUMENT events list only the cited
 ones, with their number and the quotes that are really in them (#2779). The saved turn keeps both,
@@ -87,28 +87,29 @@ def test_a_source_keeps_its_number_for_the_whole_turn():
     assert citations.source_number(deps, "faq") == 2
 
 
-def _fan_out_orchestrator(questions):
-    returned = []
+def _parallel_orchestrator(questions):
+    returned = {}
 
     def model(messages, info: AgentInfo) -> ModelResponse:
         returns = [
-            part.content
+            part
             for message in messages
             for part in message.parts
-            if isinstance(part, ToolReturnPart) and part.tool_name == "discover_many"
+            if isinstance(part, ToolReturnPart) and part.tool_name == "discover"
         ]
         if not returns:
-            requests = [{"question": question} for question in questions]
-            return ModelResponse(parts=[ToolCallPart("discover_many", {"requests": requests})])
-        returned.append(returns[0])
+            calls = [ToolCallPart("discover", {"question": q}, tool_call_id=q) for q in questions]
+            return ModelResponse(parts=calls)
+        returned.update({part.tool_call_id: part.content for part in returns})
         args = {"status": "ok", "message": "confronto", "used_document_ids": []}
         return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, args)])
 
     return FunctionModel(model), returned
 
 
-def test_in_a_fan_out_the_order_of_the_sub_questions_decides(monkeypatch):
-    """The second sub-question finishes first, and still gets the later numbers."""
+def test_with_parallel_delegations_the_order_of_delivery_decides(monkeypatch):
+    """The second sub-question finishes first and gets the first numbers; a document delivered
+    by both keeps one number."""
     delays = {"bando A": 0.03, "bando B": 0.0}
 
     async def fake_discovery(*, request, deps, **_):
@@ -119,15 +120,15 @@ def test_in_a_fan_out_the_order_of_the_sub_questions_decides(monkeypatch):
         )
 
     monkeypatch.setattr(discovery, "run_discovery", fake_discovery)
-    model, returned = _fan_out_orchestrator(["bando A", "bando B"])
+    model, returned = _parallel_orchestrator(["bando A", "bando B"])
     deps = _deps(CITED, parallel_discovery=True)
 
     asyncio.run(orchestrator.run_orchestrator(question="confronta", deps=deps, model=model))
 
-    assert returned[0] == (
-        "Sub-question: bando A\nSource [1]\na\n\nSource [2]\nfaq\n\n"
-        "Sub-question: bando B\nSource [3]\nb\n\nSource [2]\nfaq"
-    )
+    assert returned == {
+        "bando B": "Source [1]\nb\n\nSource [2]\nfaq",
+        "bando A": "Source [3]\na\n\nSource [2]\nfaq",
+    }
 
 
 def test_with_the_flag_off_the_documents_keep_their_number_and_hide_their_id(monkeypatch):
@@ -137,12 +138,12 @@ def test_with_the_flag_off_the_documents_keep_their_number_and_hide_their_id(mon
         return DiscoveryResult(documents=[DiscoveredDocument(document_id="a", content="a")])
 
     monkeypatch.setattr(discovery, "run_discovery", fake_discovery)
-    model, returned = _fan_out_orchestrator(["bando A"])
+    model, returned = _parallel_orchestrator(["bando A"])
     deps = _deps(parallel_discovery=True)
 
     asyncio.run(orchestrator.run_orchestrator(question="bando", deps=deps, model=model))
 
-    assert returned[0] == "Sub-question: bando A\nSource [1]\na"
+    assert returned["bando A"] == "Source [1]\na"
     assert [s["document_id"] for s in citations.sources(deps)] == ["a"]
 
 

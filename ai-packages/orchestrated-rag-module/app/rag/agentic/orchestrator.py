@@ -23,8 +23,8 @@ llm_response`` di agentic-rag-module.
   delegation, conteggio cumulativo delle richieste);
 - tetto alle richieste del turno = ``UsageLimits`` da ``max_iterations`` (RAGConfiguration);
 - tetto alle deleghe del turno = :data:`MAX_DISCOVERIES_PER_TURN`;
-- ``parallel_discovery``: anche il tool ``discover_many``, che delega piu' sotto-domande in
-  parallelo, al massimo ``max_parallel_subtasks``;
+- ``parallel_discovery``: il modello puo' chiedere piu' ``discover`` nella stessa risposta, che
+  girano insieme, al massimo ``max_parallel_subtasks`` alla volta; senza, uno alla volta;
 - ``bypass_rag``: l'orchestratore nasce **senza** il tool ``discover``, quindi il retrieval e'
   irraggiungibile per costruzione. Vedi :func:`build_orchestrator`;
 - ``enable_verifier``: il Verifier giudica la risposta gia' consegnata e, se la boccia,
@@ -32,6 +32,7 @@ llm_response`` di agentic-rag-module.
   Vedi :func:`verify_after_answer`.
 """
 
+import asyncio
 from contextlib import asynccontextmanager
 from dataclasses import replace
 from typing import Optional
@@ -62,14 +63,21 @@ from app.utils.logger import (
 
 logger = get_logger(__name__)
 
-#: Vincolo di single-discovery del prompt: con ``parallel_discovery`` va tolto, altrimenti
-#: contraddice :data:`FANOUT_PROMPT_ADDENDUM`.
+#: Come delegare, secondo ``parallel_discovery``: riempiono il segnaposto ``{discovery_mode}`` di
+#: :data:`ORCHESTRATOR_PROMPT_TEMPLATE`. Il tetto alle ricerche contemporanee sta nel codice
+#: (:func:`build_orchestrator`), non nel prompt.
 SINGLE_DISCOVER_INSTRUCTION = (
     "\n   (In this configuration call `discover` once per step: once for the question, plus at most"
     "\n   one more for a missing fact or a rephrasing — do not fan out.)"
 )
 
-ORCHESTRATOR_SYSTEM_PROMPT = f"""You are the Orchestrator of a document RAG system. You answer using ONLY the documents returned
+PARALLEL_DISCOVER_INSTRUCTION = (
+    "\n   (When the question has SEVERAL independent parts, for example a comparison \"X vs Y\" or"
+    "\n   distinct sub-topics, call `discover` once for each self-contained sub-question, all in the"
+    "\n   same response: they run in parallel. Synthesize the final answer across all the results.)"
+)
+
+ORCHESTRATOR_PROMPT_TEMPLATE = """You are the Orchestrator of a document RAG system. You answer using ONLY the documents returned
 by the `discover` tool.
 
 You do not access documents directly. To gather evidence you delegate to the Discovery Agent via
@@ -85,7 +93,7 @@ Procedure:
    "What is the value of X?".
 3. If the question refers to something only by description (for example "the office where a given
    role works", "the form required for a given request"), first call `discover` to identify it,
-   then call `discover` again for its details.{SINGLE_DISCOVER_INSTRUCTION}
+   then call `discover` again for its details.{discovery_mode}
 4. If `discover` returns 'unanswerable', you may rephrase and call it once more; after that, stop
    searching and answer with what you have.
 5. Compose the final answer from the returned document contents only. Ground every claim in them:
@@ -104,13 +112,10 @@ Procedure:
 Never use general knowledge to fill gaps. Never fabricate facts not present in the returned
 documents."""
 
-FANOUT_PROMPT_ADDENDUM = """
-
-Parallel discovery is enabled. When the question has SEVERAL independent parts (e.g. a comparison
-"X vs Y", or multiple distinct sub-topics), decompose it into self-contained sub-questions and issue
-a SINGLE `discover_many` call passing all of them at once — they run in parallel. Use the plain
-`discover` tool only for a genuinely single-topic question. Each sub-result comes back separately
-(labeled by its sub-question); synthesize the final answer across all of them."""
+#: Prompt di default, con ``parallel_discovery`` spento.
+ORCHESTRATOR_SYSTEM_PROMPT = ORCHESTRATOR_PROMPT_TEMPLATE.format(
+    discovery_mode=SINGLE_DISCOVER_INSTRUCTION
+)
 
 #: Prompt di default con ``bypass_rag`` attivo, quando il tenant non configura ``prompt_no_rag``.
 #: Stesso testo del ramo ``else`` di ``llm_response_node`` di agentic-rag-module, piu' le istruzioni per
@@ -127,7 +132,7 @@ Set `status` to "ok" — there are no documents to cite."""
 #: riportato al limite (ogni Discovery costa le sue ricerche piu' una selezione).
 MAX_PARALLEL_SUBTASKS_LIMIT = 4
 
-#: Sotto-domande delegate al Discovery per turno, ``discover`` e ``discover_many`` insieme: senza
+#: Sotto-domande delegate al Discovery per turno, cioe' chiamate di ``discover``: senza
 #: ``max_iterations`` non c'e' ``UsageLimits``, e ogni Discovery costa fino a
 #: ``discovery.MAX_RETRIEVER_CALLS`` ricerche piu' una selezione. Sei coprono un fan-out pieno
 #: (:data:`MAX_PARALLEL_SUBTASKS_LIMIT`) piu' due deleghe di riparazione.
@@ -207,8 +212,8 @@ def _serialize_discovery(outcome, deps: AgenticDeps) -> str:
     """Esito Discovery → testo per l'orchestratore (contenuto, niente score; design §4): un blocco
     per fonte, «Source [n] — Titolo (dominio)» e il testo con gli a capo veri, senza campi vuoti.
     Come dizionario arrivava al modello in JSON compatto, con escape e nomi dei campi ripetuti.
-    Ogni documento prende il suo numero di fonte qui, alla consegna: con ``discover_many`` gli
-    esiti si serializzano nell'ordine delle sotto-domande, quindi anche i numeri. Niente id del
+    Ogni documento prende il suo numero di fonte qui, alla consegna: con piu' ``discover`` in
+    parallelo i numeri seguono l'ordine in cui le deleghe finiscono. Niente id del
     documento: il modello cita con il numero, e un id lungo davanti finiva copiato nel testo."""
     if isinstance(outcome, DiscoveryUnanswerable):
         return f"unanswerable: {outcome.reason}"
@@ -238,9 +243,11 @@ def _build_system_prompt(
     istruzioni del tenant. Altrimenti ``tenant_prompt`` si aggiunge in coda."""
     if bypass_rag:
         return (prompt_no_rag or DEFAULT_BYPASS_RAG_PROMPT) + BYPASS_RAG_OUTPUT_ADDENDUM
-    prompt = ORCHESTRATOR_SYSTEM_PROMPT
-    if parallel_discovery:
-        prompt = prompt.replace(SINGLE_DISCOVER_INSTRUCTION, "") + FANOUT_PROMPT_ADDENDUM
+    prompt = ORCHESTRATOR_PROMPT_TEMPLATE.format(
+        discovery_mode=(
+            PARALLEL_DISCOVER_INSTRUCTION if parallel_discovery else SINGLE_DISCOVER_INSTRUCTION
+        )
+    )
     return (
         prompt
         + citations.instructions(retrieve_citations)
@@ -297,28 +304,6 @@ def with_repair_claims(deps: AgenticDeps, request: SubAgentRequest) -> SubAgentR
 #: Temperatura 0: la scelta di cosa delegare deve essere stabile fra richieste uguali.
 ORCHESTRATOR_SETTINGS = {"temperature": 0}
 
-#: Con il fan-out il parallelismo passa solo da ``discover_many``, dove vale il tetto
-#: ``max_parallel_subtasks``: piu' ``discover`` nella stessa risposta del modello lo aggirerebbero.
-FANOUT_ORCHESTRATOR_SETTINGS = {**ORCHESTRATOR_SETTINGS, "parallel_tool_calls": False}
-
-#: Nota per l'orchestratore quando ``discover_many`` scarta delle sotto-domande oltre
-#: ``max_parallel_subtasks`` e il turno ha ancora deleghe: il limite e' sui Discovery contemporanei,
-#: quindi le scartate vanno cercate con la chiamata successiva. Chiedere di dirle "non coperte"
-#: faceva rispondere al modello che i documenti non le contengono.
-DROPPED_SUBTASKS_NOTE = (
-    "These sub-questions were NOT searched yet: only a limited number of searches run at once. "
-    "Search them with another call before composing the answer. Do not answer them from your own "
-    "knowledge."
-)
-
-#: Nota quando le sotto-domande scartate non possono piu' essere cercate: il tetto di deleghe del
-#: turno e' esaurito. La risposta deve distinguere "non cercato" da "non trovato nei documenti".
-SUBTASKS_OVER_BUDGET_NOTE = (
-    "These sub-questions were NOT searched: the search limit of this turn is reached. In the "
-    "answer, say that these parts were not searched; do not say that the documents lack them, "
-    "and do not answer them from your own knowledge."
-)
-
 
 def build_orchestrator(
     model,
@@ -336,9 +321,11 @@ def build_orchestrator(
 
     Anche una risposta in testo e' una risposta valida (:func:`_text_answer`).
 
-    Con ``parallel_discovery`` registra anche ``discover_many``, che delega fino a
-    ``max_parallel_subtasks`` sotto-domande in parallelo, e aggiunge al prompt le istruzioni di
-    decomposizione.
+    Il modello puo' chiedere piu' ``discover`` nella stessa risposta e PydanticAI li esegue
+    insieme: un semaforo li limita a ``max_parallel_subtasks`` con ``parallel_discovery``, a uno
+    senza. Il flag sceglie anche le istruzioni di delega del prompt. Il parallel tool calling
+    resta acceso, per ``discover`` e per ogni altro tool con i suoi limiti. Un guasto del
+    Discovery esce dalla run come eccezione, anche con altre deleghe in corso.
 
     Con ``bypass_rag`` NESSUN tool di delega viene registrato: il retrieval e' irraggiungibile per
     costruzione (piu' forte di agentic-rag-module, dove ``rag_router_node`` forzava
@@ -365,14 +352,15 @@ def build_orchestrator(
             tenant_prompt=tenant_prompt,
         ),
         retries=retries,
-        model_settings=(
-            FANOUT_ORCHESTRATOR_SETTINGS if parallel_discovery else ORCHESTRATOR_SETTINGS
-        ),
+        model_settings=ORCHESTRATOR_SETTINGS,
     )
 
     if bypass_rag:
         logger.debug("[orchestrator] bypass_rag=True -> nessun tool di delega registrato")
         return agent
+
+    # Discovery contemporanei del turno: l'orchestratore nasce per ogni turno
+    concurrent_discoveries = asyncio.Semaphore(max_parallel_subtasks if parallel_discovery else 1)
 
     @agent.tool
     async def discover(ctx: RunContext[AgenticDeps], request: SubAgentRequest):
@@ -384,57 +372,13 @@ def build_orchestrator(
         ctx.deps.emit_status("discovering")
         request = with_repair_claims(ctx.deps, request)
         _log_delegation(ctx.deps, request)
-        outcome = await discovery.run_discovery(
-            request=request,
-            deps=ctx.deps,
-            usage=ctx.usage,  # conteggio cumulativo condiviso
-        )
-        return _serialize_discovery(outcome, ctx.deps)
-
-    if parallel_discovery:
-
-        @agent.tool
-        async def discover_many(ctx: RunContext[AgenticDeps], requests: list[SubAgentRequest]):
-            """Delega piu' sotto-domande indipendenti in PARALLELO (fan-out). Ritorna gli esiti
-            separati, uno per sotto-domanda."""
-            budget = MAX_DISCOVERIES_PER_TURN - ctx.deps.discoveries_run
-            if budget <= 0:
-                logger.info(
-                    f"[orchestrator] discover_many: budget di {MAX_DISCOVERIES_PER_TURN} esaurito"
-                )
-                return DISCOVERY_LIMIT_REACHED
-            capped = [
-                with_repair_claims(ctx.deps, request)
-                for request in requests[: min(max_parallel_subtasks, budget)]
-            ]
-            dropped = [request.question for request in requests[len(capped) :]]
-            ctx.deps.discoveries_run += len(capped)
-            ctx.deps.emit_status("discovering")
-            for request in capped:
-                _log_delegation(ctx.deps, request)
-            if dropped:
-                logger.info(
-                    f"[orchestrator] discover_many: {len(dropped)} sotto-domande scartate "
-                    f"(max_parallel_subtasks={max_parallel_subtasks}, budget={budget})"
-                )
-            outcomes = await discovery.run_parallel_discovery(
-                requests=capped,
+        async with concurrent_discoveries:
+            outcome = await discovery.run_discovery(
+                request=request,
                 deps=ctx.deps,
                 usage=ctx.usage,  # conteggio cumulativo condiviso
-                max_parallel=max_parallel_subtasks,
             )
-            subtasks = [
-                f"Sub-question: {request.question}\n{_serialize_discovery(outcome, ctx.deps)}"
-                for request, outcome in zip(capped, outcomes)
-            ]
-            if dropped:
-                budget_left = budget - len(capped) > 0
-                subtasks.append(
-                    "Not searched:\n"
-                    + "\n".join(f"- {question}" for question in dropped)
-                    + f"\n{DROPPED_SUBTASKS_NOTE if budget_left else SUBTASKS_OVER_BUDGET_NOTE}"
-                )
-            return "\n\n".join(subtasks)
+        return _serialize_discovery(outcome, ctx.deps)
 
     return agent
 

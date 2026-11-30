@@ -62,13 +62,13 @@ def _discovery_prompts(**rag_configuration):
         unanswerable = next(t for t in info.output_tools if "Unanswerable" in t.name)
         return ModelResponse(parts=[ToolCallPart(unanswerable.name, {"reason": "nulla"})])
 
-    asyncio.run(
-        discovery.run_parallel_discovery(
-            requests=[SubAgentRequest(question="A"), SubAgentRequest(question="B")],
-            deps=_deps(**rag_configuration),
-            model=FunctionModel(model),
+    deps = _deps(**rag_configuration)
+    for question in ["A", "B"]:
+        asyncio.run(
+            discovery.run_discovery(
+                request=SubAgentRequest(question=question), deps=deps, model=FunctionModel(model)
+            )
         )
-    )
     return prompts
 
 

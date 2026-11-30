@@ -67,7 +67,6 @@ class _Turn:
 
     def __init__(self, monkeypatch, verdicts, *, parallel=False):
         self.prompts, self.candidates, self.verdicts = [], [], list(verdicts)
-        self.parallel = parallel
         self.deps = AgenticDeps(
             rag_configuration={
                 "enable_verifier": True,
@@ -111,8 +110,6 @@ class _Turn:
         last = messages[-1].parts[-1]
         if isinstance(last, UserPromptPart):
             sub = {"question": "ferie", "hints": ""}
-            if self.parallel:
-                return ModelResponse(parts=[ToolCallPart("discover_many", {"requests": [sub]})])
             return ModelResponse(parts=[ToolCallPart("discover", {"request": sub})])
         args = {
             "status": "ok",

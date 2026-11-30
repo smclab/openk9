@@ -350,13 +350,21 @@ def test_parallel_searches_publish_phases_from_the_loop_thread():
     deps.retrieve_fn = retrieve
     deps.status_sink = lambda fase: thread_delle_fasi.append(threading.current_thread())
 
-    asyncio.run(
-        discovery.run_parallel_discovery(
-            requests=[SubAgentRequest(question=f"q{i}") for i in range(3)],
-            deps=deps,
-            model=_discovery_model(),
+    # un modello solo: ogni ricerca ha un testo diverso, quelle identiche si saltano
+    model = _discovery_model()
+
+    async def three_discover_calls():
+        # le chiamate di ``discover`` della stessa risposta girano insieme, come qui
+        await asyncio.gather(
+            *(
+                discovery.run_discovery(
+                    request=SubAgentRequest(question=f"q{i}"), deps=deps, model=model
+                )
+                for i in range(3)
+            )
         )
-    )
+
+    asyncio.run(three_discover_calls())
 
     assert thread_delle_fasi == [threading.main_thread()]
     assert len(thread_delle_ricerche) == 3

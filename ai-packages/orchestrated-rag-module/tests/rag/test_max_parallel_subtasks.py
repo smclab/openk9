@@ -17,7 +17,7 @@
 
 """Tetto di ``max_parallel_subtasks`` (jsonConfig): al massimo 4 Discovery in parallelo.
 
-Il valore governa sia il fan-out di ``discover_many`` sia il budget di richieste
+Il valore governa sia i ``discover`` contemporanei sia il budget di richieste
 (``build_usage_limits``): i due devono leggere lo **stesso** valore normalizzato, altrimenti il cap
 anti-runaway verrebbe dimensionato su un fan-out che non avviene.
 """
