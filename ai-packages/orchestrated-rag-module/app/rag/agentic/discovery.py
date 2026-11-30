@@ -430,14 +430,20 @@ async def run_parallel_discovery(
 
 
 def resolve_document_refs(deps: AgenticDeps, used_document_ids: list[str]) -> list[DocumentRef]:
-    """Risolve gli id citati dall'orchestratore in ``DocumentRef`` (per l'evento SSE DOCUMENT)."""
+    """Risolve gli id citati dall'orchestratore in ``DocumentRef`` (per l'evento SSE DOCUMENT).
+
+    Un documento che il turno non ha trovato, ma che sta nella lista delle fonti della
+    conversazione (un seguito senza ricerca), prende titolo e url dalla lista.
+    """
     refs: list[DocumentRef] = []
     seen: set[str] = set()
     for doc_id in used_document_ids:
         if doc_id in seen:
             continue
         seen.add(doc_id)
-        rec = deps.discovered.get(doc_id, {})
+        rec = deps.discovered.get(doc_id) or next(
+            (source for source in deps.sources.values() if source["document_id"] == doc_id), {}
+        )
         refs.append(
             DocumentRef(
                 document_id=doc_id,

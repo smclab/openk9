@@ -18,7 +18,8 @@
 
 The list (number, document id, title, url) is saved with every turn and reloaded with the
 history; a chat saved before the list existed rebuilds it from the search results in its history,
-and an anonymous user's from the sources of the ``chatHistory`` the client sends.
+and an anonymous user's from the sources of the ``chatHistory`` the client sends. A follow-up
+answered without a search cites the sources of the list, with their title and link (#2778).
 
 The turns run in process: the real orchestrator and Discovery with a scripted model, a stub
 retrieval and a fake OpenSearch for the saved chat.
@@ -26,6 +27,7 @@ retrieval and a fake OpenSearch for the saved chat.
 
 import asyncio
 import json
+import logging
 
 from pydantic_ai.messages import ModelResponse, ToolCallPart
 from pydantic_ai.models.function import AgentInfo, DeltaToolCall, FunctionModel
@@ -360,3 +362,76 @@ def test_an_anonymous_history_without_document_ids_keeps_the_numbers_taken():
     )
 
     assert [d["source"] for d in seen[0]["documents"]] == [3]
+
+
+# --------------------------------------------------------------------------- #
+# #2778: complete sources in follow-ups without a search                      #
+# --------------------------------------------------------------------------- #
+def documents(events):
+    """The DOCUMENT chunks of a turn, without the fields these tests do not look at."""
+    return [
+        {key: e["chunk"].get(key) for key in ("ordinal", "title", "url")}
+        for e in events
+        if e["type"] == "DOCUMENT"
+    ]
+
+
+MANUALE_REF = {"ordinal": 1, "title": "Manuale ferie", "url": "https://intranet/manuale-ferie"}
+
+
+def test_a_summary_brings_its_sources_with_title_and_link(monkeypatch, caplog):
+    """Scenario: un riepilogo porta le fonti con titolo e link."""
+    client = FakeOpenSearch()
+    store = _store(monkeypatch, client)
+    run_turn(deps_for(["manuale"], "Le ferie sono 26 giorni [1]."), store, 1)
+
+    with caplog.at_level(logging.WARNING, logger="app"):
+        events = run_turn(deps_for([], "In breve: 26 giorni [1].", search=False), store, 2)
+
+    assert documents(events) == [MANUALE_REF]
+    assert "point to no source" not in caplog.text
+    assert saved_values(client)["context"][0]["kwargs"]["metadata"]["url"] == MANUALE_REF["url"]
+
+
+def test_an_anonymous_follow_up_brings_the_sources_of_its_history():
+    store = FrontendConversationStore(
+        _anonymous_history(
+            {"ordinal": 1, "document_id": "manuale", "title": "Manuale ferie", "url": "u1"},
+        )
+    )
+
+    events = run_turn(
+        deps_for([], "In breve: 26 giorni [1].", search=False), store, 2, user_id=None, chat_id=None
+    )
+
+    assert documents(events) == [{"ordinal": 1, "title": "Manuale ferie", "url": "u1"}]
+
+
+def test_an_anonymous_follow_up_without_document_ids_still_brings_title_and_link(caplog):
+    store = FrontendConversationStore(
+        _anonymous_history({"ordinal": 1, "title": "Manuale ferie", "url": "u1", "citations": []})
+    )
+
+    with caplog.at_level(logging.WARNING, logger="app"):
+        events = run_turn(
+            deps_for([], "In breve: 26 giorni [1].", search=False),
+            store,
+            2,
+            user_id=None,
+            chat_id=None,
+        )
+
+    assert documents(events) == [{"ordinal": 1, "title": "Manuale ferie", "url": "u1"}]
+    assert "point to no source" not in caplog.text
+
+
+def test_a_marker_out_of_the_list_still_points_to_no_source(monkeypatch, caplog):
+    client = FakeOpenSearch()
+    store = _store(monkeypatch, client)
+    run_turn(deps_for(["manuale"], "Le ferie sono 26 giorni [1]."), store, 1)
+
+    with caplog.at_level(logging.WARNING, logger="app"):
+        events = run_turn(deps_for([], "Ferie [1]. Inventato [4].", search=False), store, 2)
+
+    assert documents(events) == [MANUALE_REF]
+    assert "markers [4] point to no source" in caplog.text

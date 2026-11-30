@@ -58,7 +58,8 @@ sentence of your answer states something taken from a document, write its source
 brackets at the end of the sentence, before the full stop, like this: SMC opera dal 1995 [2]. Use
 only the source numbers returned by `discover` and never invent one. Mark each sentence with the
 one source it took its statement from. Do not mark a sentence you wrote yourself rather than took
-from a document."""
+from a document. A source keeps its number for the whole conversation: a sentence that repeats
+what an earlier answer took from a source carries the same number."""
 
 QUOTES_INSTRUCTION = """ Write no list of sources at the end of the message. Fill `citations`
 with the quotes: for each source number you marked, the passage your marked sentence took from it,
@@ -157,17 +158,15 @@ def cited_refs(deps: AgenticDeps, output: OrchestratorOutput) -> list[DocumentRe
     """
     The documents the answer cites, for the DOCUMENT events and the saved turn.
 
-    With markers, the marked sources in the order of their numbers, each with
-    its number and quotes. Without, or with ``retrieve_citations`` off, the
-    ``used_document_ids`` of the answer, with no number.
+    With markers, the marked sources of the conversation in the order of their
+    numbers, each with its number and quotes: also a source of an earlier turn
+    that this one did not find again, with the title and url of the list.
+    Without, or with ``retrieve_citations`` off, the ``used_document_ids`` of
+    the answer, with no number.
     """
     if not deps.llm_configuration.get("retrieve_citations"):
         return discovery.resolve_document_refs(deps, output.used_document_ids)
-    by_ordinal = {
-        ordinal: source["document_id"]
-        for ordinal, source in deps.sources.items()
-        if source["document_id"]
-    }
+    by_ordinal = {ordinal: source["document_id"] for ordinal, source in deps.sources.items()}
     cited, invented = {}, []
     for match in MARKER.finditer(output.message or ""):
         ordinal = int(match.group(1))
@@ -181,10 +180,16 @@ def cited_refs(deps: AgenticDeps, output: OrchestratorOutput) -> list[DocumentRe
     if not cited:
         return discovery.resolve_document_refs(deps, output.used_document_ids)
     quotes = _valid_quotes(output.citations, cited, deps)
-    refs = discovery.resolve_document_refs(deps, [cited[ordinal] for ordinal in sorted(cited)])
-    ordinal_of = {document_id: ordinal for ordinal, document_id in cited.items()}
-    for ref in refs:
-        ref.ordinal = ordinal_of[ref.document_id]
-        ref.quotes = quotes.get(ref.ordinal, [])
+    refs = []
+    for ordinal in sorted(cited):
+        source = deps.sources[ordinal]
+        if source["document_id"]:
+            [ref] = discovery.resolve_document_refs(deps, [source["document_id"]])
+        else:
+            # a source of an anonymous history whose client does not send the id: what it sent
+            ref = DocumentRef(title=source["title"], url=source["url"])
+        ref.ordinal = ordinal
+        ref.quotes = quotes.get(ordinal, [])
+        refs.append(ref)
     logger.debug(f"[citations] {len(cited)} of {len(by_ordinal)} delivered sources cited")
     return refs

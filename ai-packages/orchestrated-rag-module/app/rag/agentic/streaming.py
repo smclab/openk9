@@ -108,9 +108,11 @@ def document_events(refs) -> Iterable[str]:
     marks it with, and the quotes taken from it, when there are any."""
     seen = set()
     for ref in refs:
-        if not ref.document_id or ref.document_id in seen:
+        # a source without its id (anonymous history) is told apart by its number
+        key = ref.document_id or ref.ordinal
+        if key is None or key in seen:
             continue
-        seen.add(ref.document_id)
+        seen.add(key)
         chunk = {} if ref.ordinal is None else {"ordinal": ref.ordinal}
         chunk["citations"] = [{"quote": quote} for quote in ref.quotes or []]
         for field in ("score", "title", "url", "domain"):

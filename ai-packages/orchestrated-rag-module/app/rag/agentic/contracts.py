@@ -119,7 +119,8 @@ DiscoveryOutcome = Union[DiscoveryUnanswerable, DiscoveryResult]
 class DocumentRef(BaseModel):
     """Riferimento a un documento citato, per l'evento SSE DOCUMENT."""
 
-    document_id: str
+    #: ``None`` solo per una fonte della history di un utente anonimo il cui client non manda l'id
+    document_id: Optional[str] = None
     title: Optional[str] = None
     url: Optional[str] = None
     score: Optional[float] = None
