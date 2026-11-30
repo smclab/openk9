@@ -19,9 +19,8 @@
 SSE events of an answer, with the protocol of agentic-rag-module: ``SOURCES``,
 ``START``, ``CHUNK``, ``DOCUMENT``, ``CANCEL``, ``ERROR`` and ``END``, plus
 ``STATUS``, the phase of the turn before the answer starts: ``planning``,
-``discovering``, ``retrieving``, ``evaluating`` (only with the real-time
-evaluation), ``generating``. With the Verifier, ``VERIFICATION`` and
-``REPLACE`` come after the answer.
+``discovering``, ``retrieving``, ``generating``. With the Verifier,
+``VERIFICATION`` and ``REPLACE`` come after the answer.
 
 :func:`stream_answer` consumes an async iterator of text deltas: the deltas of
 the provider while the orchestrator writes (:func:`coalesce`), or a complete

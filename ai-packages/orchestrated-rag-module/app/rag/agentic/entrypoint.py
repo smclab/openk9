@@ -337,8 +337,9 @@ async def run_turn(
 
     With ``enable_real_time_evaluation`` the turn runs as the evaluation graph
     of agentic-rag-module: without input guardrail and intent detection, and
-    with the judges of :mod:`evaluation` on the complete answer, before it is
-    streamed. Every turn leaves its span for the offline evaluation.
+    with the judges of :mod:`evaluation` on the complete answer, once it has
+    been streamed and before the turn is saved. Every turn leaves its span for
+    the offline evaluation.
 
     :param rag_type: The RAG type of the request.
     :param search_text: The question of the user.
@@ -458,15 +459,15 @@ async def run_turn(
             output, refs, result = await running
             turn = {"output": output, "refs": refs, "result": result}
 
-            yield streaming.status_event("evaluating")
-            evaluation_fields = await evaluation.run_evaluations(
-                question=search_text,
-                output=output,
-                deps=deps,
-                used_rag=deps.discoveries_run > 0,
-            )
-
             async def post_stream():
+                # the judges run once the answer has been streamed and judged by the
+                # Verifier, on the answer that is saved, before the turn is saved
+                evaluation_fields = await evaluation.run_evaluations(
+                    question=search_text,
+                    output=turn["output"],
+                    deps=deps,
+                    used_rag=deps.discoveries_run > 0,
+                )
                 return await finish_turn(
                     turn["output"],
                     turn["refs"],

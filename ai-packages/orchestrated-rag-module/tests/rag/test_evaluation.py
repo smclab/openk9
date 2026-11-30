@@ -18,10 +18,10 @@
 turns leave on Phoenix.
 
 In real time three judges look at the turn, as the evaluation graph of agentic-rag-module did:
-the routing, every delivered document, the clarity of the answer. Their verdicts go into the
-saved turn, never into the stream, and a failed judge never costs the answer. The turn runs
-without input guardrail and intent detection, as that graph did, and announces the phase
-``evaluating`` before the answer.
+the routing, every delivered document, the clarity of the answer. They start once the answer
+has been streamed, before the turn is saved: the answer does not wait for them. Their verdicts
+go into the saved turn, never into the stream, and a failed judge never costs the answer. The
+turn runs without input guardrail and intent detection, as that graph did.
 
 Offline, every turn leaves a root span with the JSON the evaluate route reads back.
 """
@@ -222,19 +222,91 @@ def test_with_real_time_evaluation_the_turn_runs_like_the_evaluation_graph(monke
     events, calls, store = _turn(monkeypatch, real_time=True)
 
     assert calls == ["orchestrator", "evaluation"]
+    # the judges run after the answer: no phase announces them before it
     phases = [e["chunk"] for e in events if e["type"] == "STATUS"]
-    assert phases == ["planning", "evaluating", "generating"]
-    types = [e["type"] for e in events]
-    assert types.index("STATUS", types.index("STATUS") + 1) < types.index("START")
+    assert phases == ["planning", "generating"]
     assert store.save_turn.call_args.kwargs["evaluation_fields"] == {"response_evaluation": "CLEAR"}
 
 
-def test_with_the_verifier_too_evaluating_comes_once(monkeypatch):
+def test_the_judges_start_once_the_answer_is_complete(monkeypatch):
+    """Scenario: i giudici partono a risposta finita."""
+    timeline = []
+
+    async def fake_run_orchestrator(**_):
+        return OUTPUT, [], MagicMock(all_messages=lambda: [])
+
+    async def fake_evaluations(**_):
+        timeline.append("judges")
+        return {"response_evaluation": "CLEAR"}
+
+    monkeypatch.setattr(orchestrator, "run_orchestrator", fake_run_orchestrator)
+    monkeypatch.setattr(evaluation, "run_evaluations", fake_evaluations)
+    store = MagicMock()
+    store.save_turn.side_effect = lambda **_: timeline.append("save")
+
+    async def collect():
+        async for event in entrypoint.run_turn(
+            rag_type="CHAT_RAG",
+            search_text="Chi e' il RUP?",
+            deps=_deps(enable_real_time_evaluation=True),
+            store=store,
+            chat_id="c1",
+            user_id="u1",
+        ):
+            timeline.append(json.loads(event)["type"])
+
+    asyncio.run(collect())
+
+    last_chunk = len(timeline) - 1 - timeline[::-1].index("CHUNK")
+    assert timeline.index("judges") > last_chunk
+    assert timeline.index("judges") < timeline.index("save") < timeline.index("END")
+    assert store.save_turn.call_args.kwargs["evaluation_fields"] == {"response_evaluation": "CLEAR"}
+
+
+def test_with_the_verifier_too_the_judges_come_after_its_verdict(monkeypatch):
     events, calls, _ = _turn(monkeypatch, real_time=True, with_verifier=True)
 
-    assert calls == ["orchestrator", "evaluation", "verifier"]
+    assert calls == ["orchestrator", "verifier", "evaluation"]
     phases = [e["chunk"] for e in events if e["type"] == "STATUS"]
-    assert phases == ["planning", "evaluating", "generating"]
+    assert phases == ["planning", "generating"]
+
+
+def test_the_judges_look_at_the_answer_that_is_saved(monkeypatch):
+    """With the Verifier, a rejected answer is replaced: the judges look at the correction, the
+    answer the turn saves, not at the first one."""
+    correction = OrchestratorOutput(status="ok", message="La risposta corretta.", used_document_ids=[])
+    judged = []
+
+    async def fake_run_orchestrator(**_):
+        return OUTPUT, [], MagicMock(all_messages=lambda: [])
+
+    async def fake_verify_after_answer(*, result, **_):
+        return correction, result, {"outcome": "verified", "reason": None}, True
+
+    async def fake_evaluations(*, output, **_):
+        judged.append(output)
+        return {"response_evaluation": "CLEAR"}
+
+    monkeypatch.setattr(orchestrator, "run_orchestrator", fake_run_orchestrator)
+    monkeypatch.setattr(orchestrator, "verify_after_answer", fake_verify_after_answer)
+    monkeypatch.setattr(evaluation, "run_evaluations", fake_evaluations)
+    store = MagicMock()
+
+    async def collect():
+        async for _ in entrypoint.run_turn(
+            rag_type="CHAT_RAG",
+            search_text="Chi e' il RUP?",
+            deps=_deps(enable_real_time_evaluation=True, enable_verifier=True),
+            store=store,
+            chat_id="c1",
+            user_id="u1",
+        ):
+            pass
+
+    asyncio.run(collect())
+
+    assert judged == [correction]
+    assert store.save_turn.call_args.kwargs["response"] == correction.message
 
 
 def test_when_every_judge_fails_the_answer_still_arrives(monkeypatch):

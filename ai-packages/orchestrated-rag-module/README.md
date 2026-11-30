@@ -80,7 +80,6 @@ The `STATUS` phases, in the order they can come:
 | `planning`    | the orchestrator decides whether and what to search           |
 | `discovering` | a search is delegated to the Discovery                        |
 | `retrieving`  | the Discovery searches OpenSearch                             |
-| `evaluating`  | the real-time evaluation judges the answer                    |
 | `generating`  | the answer is about to start                                  |
 
 A turn that does not search does not announce `discovering` or `retrieving`.

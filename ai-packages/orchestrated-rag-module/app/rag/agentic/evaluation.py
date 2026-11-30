@@ -18,7 +18,7 @@
 Real-time evaluation of a turn, as the evaluation graph of agentic-rag-module does it.
 
 With ``enable_real_time_evaluation`` three judges look at the turn once the
-answer is complete, before it is streamed:
+answer has been streamed, before the turn is saved:
 
 - the routing: was searching the documents, or not, the right call for the
   question (the tool calling template of Phoenix, with the tool description of
