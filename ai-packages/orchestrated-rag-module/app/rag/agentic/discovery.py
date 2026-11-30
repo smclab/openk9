@@ -216,25 +216,32 @@ def _build_discovery_agent(model, store: _CandidateStore, deps: AgenticDeps) -> 
         if search_key in ctx.deps.searches_done:
             logger.debug(f"[discovery] tool=retriever ricerca gia' fatta q={request.question!r}")
             return SEARCH_ALREADY_DONE
+        # la chiave si registra prima della ricerca: le tool call della stessa risposta girano in
+        # parallelo, e una copia non deve partire mentre l'originale e' in corso
+        ctx.deps.searches_done.add(search_key)
         store.searches += 1
 
         ctx.deps.emit_status("retrieving")
         # NB: top_k/range/chunk_window vengono da RAGConfiguration, non dall'LLM
-        records = await asyncio.to_thread(
-            ctx.deps.retrieve_fn,
-            query=request.question,
-            search_text=request.question,
-            tenant_id=ctx.deps.tenant_id,
-            opensearch_host=ctx.deps.opensearch_host,
-            grpc_host=ctx.deps.grpc_host_datasource,
-            domains=filter_domains,
-            datasource_ids=ctx.deps.datasource_ids,
-            filter_tokens=ctx.deps.filter_tokens,
-            media=ctx.deps.media,
-            **ctx.deps.request_search_args,
-            **ctx.deps.retrieve_top_k_args(),
-        )
-        ctx.deps.searches_done.add(search_key)
+        try:
+            records = await asyncio.to_thread(
+                ctx.deps.retrieve_fn,
+                query=request.question,
+                search_text=request.question,
+                tenant_id=ctx.deps.tenant_id,
+                opensearch_host=ctx.deps.opensearch_host,
+                grpc_host=ctx.deps.grpc_host_datasource,
+                domains=filter_domains,
+                datasource_ids=ctx.deps.datasource_ids,
+                filter_tokens=ctx.deps.filter_tokens,
+                media=ctx.deps.media,
+                **ctx.deps.request_search_args,
+                **ctx.deps.retrieve_top_k_args(),
+            )
+        except Exception:
+            # una ricerca fallita si puo' rifare
+            ctx.deps.searches_done.discard(search_key)
+            raise
         logger.debug(
             f"[discovery] tool=retriever q={request.question!r} "
             f"domains={request.domains} -> {len(records)} candidati"

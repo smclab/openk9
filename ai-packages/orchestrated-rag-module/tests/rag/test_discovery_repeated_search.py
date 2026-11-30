@@ -22,6 +22,9 @@ diverse, e otteneva gli stessi risultati: una chiamata a OpenSearch e un posto d
 """
 
 import asyncio
+import time
+
+import pytest
 
 from pydantic_ai.messages import ModelResponse, ToolCallPart, ToolReturnPart
 from pydantic_ai.models.function import AgentInfo, FunctionModel
@@ -135,3 +138,48 @@ def test_the_same_text_with_other_filters_is_a_new_search():
     _run(_deps(retrieve), calls, tool_returns)
 
     assert searches == [("ferie part-time", ["hr"]), ("ferie part-time", ["legal"])]
+
+
+def test_two_identical_searches_in_the_same_response_run_once():
+    # le tool call della stessa risposta girano in parallelo: la seconda copia non deve
+    # arrivare a OpenSearch mentre la prima e' ancora in corso
+    searches = []
+
+    def retrieve(**kwargs):
+        searches.append(kwargs["query"])
+        time.sleep(0.05)
+        return [{"document_id": "d1", "content": "testo"}]
+
+    def model(messages, info: AgentInfo) -> ModelResponse:
+        if len(messages) == 1:
+            return ModelResponse(parts=[
+                ToolCallPart("retriever", {"question": "ferie part-time"}),
+                ToolCallPart("retriever", {"question": "Ferie part-time"}),
+            ])
+        unanswerable = next(t for t in info.output_tools if "Unanswerable" in t.name)
+        return ModelResponse(parts=[ToolCallPart(unanswerable.name, {"reason": "nulla"})])
+
+    asyncio.run(discovery.run_discovery(
+        request=SubAgentRequest(question="q"), deps=_deps(retrieve), model=FunctionModel(model),
+    ))
+
+    assert searches == ["ferie part-time"]
+
+
+def test_a_failed_search_can_be_run_again():
+    searches = []
+
+    def retrieve(**kwargs):
+        searches.append(kwargs["query"])
+        if len(searches) == 1:
+            raise RuntimeError("opensearch giu'")
+        return [{"document_id": "d1", "content": "testo"}]
+
+    deps = _deps(retrieve)
+    with pytest.raises(RuntimeError):
+        _run(deps, [{"question": "ferie part-time"}], [])
+    second = []
+    _run(deps, [{"question": "ferie part-time"}], second)
+
+    assert searches == ["ferie part-time", "ferie part-time"]
+    assert isinstance(second[0], list)
