@@ -85,7 +85,7 @@ Fields of this module:
 | `enable_verifier`       | `false` | The Verifier checks every claim against the delivered documents and has the orchestrator repair the answer; the answer is buffered until verified; off with `bypass_rag`, since there are no documents to check against |
 | `parallel_discovery`    | `false` | The orchestrator can delegate independent sub-questions in parallel (`discover_many`) |
 | `max_parallel_subtasks` | `3`     | Sub-questions searched in parallel, between 1 and 4 |
-| `enable_intent_detection` | `true` | Detect the domains of the question and filter the searches on them; skipped anyway for a tenant without domain documents or with `enable_real_time_evaluation` |
+| `enable_intent_detection` | `false` | Detect the domains of the question among the domains of the tenant and filter the searches on them; skipped anyway for a tenant without domains, without domain documents or with `enable_real_time_evaluation` |
 | `orchestrator_prompt`   | none    | Instructions of the tenant added after the default prompt of the orchestrator; not used with `bypass_rag`, where the prompt comes from `prompt_no_rag` |
 | `discovery_prompt`      | none    | Instructions of the tenant added after the default prompt of every Discovery |
 

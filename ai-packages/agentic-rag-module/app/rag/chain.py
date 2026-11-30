@@ -80,6 +80,9 @@ def get_agentic_rag(
         answer_only_with_context = rag_configuration.get("answer_only_with_context")
         score_threshold = rag_configuration.get("score_threshold")
         domain_threshold = rag_configuration.get("domain_threshold")
+        enable_intent_detection = rag_configuration.get("enable_intent_detection")
+        llm_candidates = rag_configuration.get("llm_candidates")
+        intent_domains = rag_configuration.get("intent_domains")
         query_image_to_llm = rag_configuration.get("query_image_to_llm")
         source_images_to_llm = rag_configuration.get("source_images_to_llm")
 
@@ -144,6 +147,9 @@ def get_agentic_rag(
             "enable_real_time_evaluation": enable_real_time_evaluation,
             "guardrails_configuration": guardrails_configuration,
             "domain_threshold": domain_threshold,
+            "enable_intent_detection": enable_intent_detection,
+            "llm_candidates": llm_candidates,
+            "intent_domains": intent_domains,
             "retrieve_citations": retrieve_citations,
             "query_image_to_llm": query_image_to_llm,
             "source_images_to_llm": source_images_to_llm,

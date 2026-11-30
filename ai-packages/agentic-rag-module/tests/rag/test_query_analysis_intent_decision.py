@@ -21,6 +21,8 @@ After query analysis the graph either detects the domain of the question or
 goes straight to the RAG router. Detection runs when there is no domain yet or
 when query analysis marked the turn as a NEW_QUESTION; a domain already known
 for the conversation, a SIMPLE_GENERATE tenant and a media-only turn skip it.
+With intent detection disabled the turn still goes through input_domain_node,
+which clears the domain the turn carries instead of detecting one.
 """
 
 from app.rag.agentic_rag import GraphState, RagGraph
@@ -28,10 +30,10 @@ from app.rag.agentic_rag import GraphState, RagGraph
 QUERY = "Qual è la copertura per i danni da grandine?"
 
 
-def _graph(rag_type="AGENTIC"):
+def _graph(rag_type="AGENTIC", enable_intent_detection=True):
     graph = RagGraph.__new__(RagGraph)
     graph.rag_type = rag_type
-    graph.configuration = {}
+    graph.configuration = {"enable_intent_detection": enable_intent_detection}
     return graph
 
 
@@ -67,3 +69,14 @@ def test_simple_generate_never_detects_the_domain():
     decision = graph.intent_detection_decision(GraphState(current_query=QUERY))
 
     assert decision == "rag_router"
+
+
+def test_disabled_intent_detection_clears_a_known_domain():
+    # The domain of a previous turn, loaded from the checkpoints, must not
+    # keep filtering once the tenant turns the intent detection off.
+    graph = _graph(enable_intent_detection=False)
+    state = GraphState(current_query=QUERY, domain=["insurance"])
+
+    decision = graph.intent_detection_decision(state)
+
+    assert decision == "input_domain"

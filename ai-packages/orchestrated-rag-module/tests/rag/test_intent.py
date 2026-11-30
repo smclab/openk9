@@ -17,9 +17,10 @@
 """Intent detection: which domains of the tenant a question belongs to, and what they filter.
 
 Two levels, as in agentic-rag-module: the domain documents at ``domain_threshold`` or more, else
-the model among all the domains of the tenant. A tenant without domain documents skips both. The
-detected domains become the domain filter of the Discovery; without intent detection there are
-no domains at all, so no search is filtered.
+the model among the first ``llm_candidates`` domains of the tenant by score. Only the domains of
+the tenant count. A tenant without domains or without domain documents skips both. The detected
+domains become the domain filter of the Discovery; without intent detection, which is off unless
+the tenant turns it on, there are no domains at all, so no search is filtered.
 """
 
 import asyncio
@@ -36,9 +37,20 @@ from app.rag.agentic.deps import AgenticDeps
 from app.rag.agentic.retrieval import get_domains
 
 
+TENANT_DOMAINS = [
+    {"name": "billing", "description": "Invoices and payments"},
+    {"name": "how-to", "description": ""},
+]
+
+
 def _deps(**rag_configuration):
     return AgenticDeps(
-        rag_configuration={"domain_threshold": 0.8, **rag_configuration},
+        rag_configuration={
+            "domain_threshold": 0.8,
+            "enable_intent_detection": True,
+            "intent_domains": TENANT_DOMAINS,
+            **rag_configuration,
+        },
         llm_configuration={},
         opensearch_host="http://os",
         grpc_host_datasource="ds:9000",
@@ -61,8 +73,8 @@ def tenant(monkeypatch):
         state["calls"].append(("retrieve", kwargs))
         return state["documents"]
 
-    async def fake_classify(model, query, possible_domains, usage=None):
-        state["calls"].append(("llm", list(possible_domains)))
+    async def fake_classify(model, query, candidates, usage=None):
+        state["calls"].append(("llm", [d["name"] for d in candidates]))
         return state["llm"]
 
     monkeypatch.setattr(retrieval, "get_domains", fake_get_domains)
@@ -72,8 +84,8 @@ def tenant(monkeypatch):
     return state
 
 
-def _detect(query="quanto costa?"):
-    return asyncio.run(intent.detect_domains(query=query, deps=_deps()))
+def _detect(query="quanto costa?", **configuration):
+    return asyncio.run(intent.detect_domains(query=query, deps=_deps(**configuration)))
 
 
 def _calls(tenant):
@@ -102,10 +114,70 @@ def test_no_domain_above_the_threshold_asks_the_model_among_all(tenant):
 
 
 def test_a_tenant_without_domains_skips_the_search_and_the_model(tenant):
+    assert _detect(intent_domains=[]) == ([], [])
+    assert _calls(tenant) == []
+
+
+def test_an_empty_domain_index_skips_the_search_and_the_model(tenant):
     tenant["domains"] = []
 
     assert _detect() == ([], [])
     assert _calls(tenant) == ["get_domains"]
+
+
+def test_the_domains_come_from_the_tenant_not_from_the_index(tenant):
+    tenant["domains"] = ["billing"]
+    tenant["documents"] = [{"domain": "billing", "score": 0.9}]
+
+    configured, _ = _detect()
+
+    assert configured == ["billing", "how-to"]
+
+
+def test_a_domain_document_outside_the_tenant_is_ignored(tenant):
+    tenant["documents"] = [{"domain": "shipping", "score": 0.95}]
+
+    assert _detect() == (["billing", "how-to"], ["how-to"])
+    assert ("llm", ["billing", "how-to"]) in tenant["calls"]
+
+
+def test_the_model_gets_the_first_candidates_by_score(tenant):
+    tenant["documents"] = [
+        {"domain": "hr", "score": 0.3},
+        {"domain": "claims", "score": 0.6},
+        {"domain": "billing", "score": 0.2},
+        {"domain": "hr", "score": 0.5},
+    ]
+    domains = [
+        {"name": name, "description": ""} for name in ("billing", "claims", "how-to", "hr", "news")
+    ]
+
+    _detect(intent_domains=domains, llm_candidates=2)
+
+    assert ("llm", ["claims", "hr"]) in tenant["calls"]
+
+
+def test_no_candidate_means_no_model(tenant):
+    tenant["documents"] = [{"domain": "billing", "score": 0.3}]
+
+    assert _detect(llm_candidates=0) == (["billing", "how-to"], [])
+    assert "llm" not in _calls(tenant)
+
+
+def test_candidates_by_best_score_then_in_the_order_of_the_tenant():
+    domains = [{"name": name, "description": ""} for name in ("a", "b", "c", "d", "e")]
+    documents = [
+        {"domain": "d", "score": 0.3},
+        {"domain": "b", "score": 0.6},
+        {"domain": "d", "score": 0.7},
+    ]
+
+    def names(limit):
+        return [d["name"] for d in intent.llm_candidates(domains, documents, limit)]
+
+    assert names(None) == ["d", "b", "a", "c", "e"]
+    assert names(3) == ["d", "b", "a"]
+    assert names(10) == ["d", "b", "a", "c", "e"]
 
 
 def test_the_search_runs_on_the_domain_index_of_the_tenant(tenant):
@@ -140,13 +212,12 @@ def test_the_model_answer_becomes_a_list_of_domains(answer, domains):
         return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, {"domain": answer})])
 
     result = asyncio.run(
-        intent.classify_domain_with_llm(
-            FunctionModel(model), "quanto costa?", ["billing", "how-to"]
-        )
+        intent.classify_domain_with_llm(FunctionModel(model), "quanto costa?", TENANT_DOMAINS)
     )
 
     assert result == domains
-    assert "billing" in prompts[0] and "how-to" in prompts[0]
+    assert "- billing: Invoices and payments" in prompts[0]
+    assert "- how-to" in prompts[0]
 
 
 # --------------------------------------------------------------------------- #
@@ -155,7 +226,7 @@ def test_the_model_answer_becomes_a_list_of_domains(answer, domains):
 @pytest.mark.parametrize(
     "rag_type, configuration, enabled",
     [
-        ("CHAT_RAG", {}, True),
+        ("CHAT_RAG", {}, False),
         ("CHAT_RAG", {"enable_intent_detection": False}, False),
         ("CHAT_RAG_TOOL", {"enable_intent_detection": True}, True),
         ("SIMPLE_GENERATE", {}, False),

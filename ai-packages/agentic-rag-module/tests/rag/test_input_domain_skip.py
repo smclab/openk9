@@ -15,24 +15,27 @@
 # along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #
 
-"""Domain detection is skipped when no domain is configured.
+"""Domain detection is skipped when there is nothing to detect.
 
-The domain filter is opt-in: it needs documents labelled in the domain index
-of the tenant. With that index empty or absent, ``input_domain_node``
-used to embed the query and then ask the LLM to pick a domain out of an empty
-set, paying an embedding round-trip and a model call per turn for an answer the
-parser could never use. These tests pin the early exit and the fact that the
-configured domains are read once and reused by the below-threshold fallback.
+The intent detection runs only when the tenant enables it, has domains of its
+own and has labelled documents in its domain index. Otherwise
+``input_domain_node`` returns before embedding the query or asking the LLM,
+and clears the domain the turn carries: the NEW_QUESTION marker of query
+analysis or the domain of a previous turn, which the retriever would read back
+as a domain filter.
 """
 
 from unittest.mock import MagicMock, patch
 
+import pytest
 from langchain_core.documents import Document
 
 from app.rag.agentic_rag import Domain, GraphState, RagGraph
 
+INTENT_DOMAINS = [{"name": "insurance", "description": "Policies and claims"}]
 
-def _graph():
+
+def _graph(**configuration):
     """Bare RagGraph carrying only what input_domain_node reaches for."""
     graph = RagGraph.__new__(RagGraph)
     graph.tenant_id = None
@@ -45,6 +48,9 @@ def _graph():
         "grpc_host_embedding": "localhost:50052",
         "tenant_id": "tenant-1",
         "domain_threshold": 0.7,
+        "enable_intent_detection": True,
+        "intent_domains": INTENT_DOMAINS,
+        **configuration,
     }
     return graph
 
@@ -53,37 +59,77 @@ def _domain_document(domain, score):
     return Document("chunk", metadata={"domain": domain, "score": score})
 
 
-def test_no_domain_configured_skips_retrieval_and_llm():
-    graph = _graph()
-    state = GraphState(current_query="Che copertura ho?")
-
-    with patch(
-        "app.rag.agentic_rag.get_embedding_model_configuration", return_value={}
-    ), patch("app.rag.agentic_rag.OpenSearchDomainDocumentsRetriever") as mock_class:
+def _run_node(graph, state, indexed_domains, documents=()):
+    with (
+        patch(
+            "app.rag.agentic_rag.get_embedding_model_configuration", return_value={}
+        ) as mock_configuration,
+        patch("app.rag.agentic_rag.OpenSearchDomainDocumentsRetriever") as mock_class,
+    ):
         retriever = mock_class.return_value
-        retriever.get_domains.return_value = []
+        retriever.get_domains.return_value = indexed_domains
+        retriever.invoke.return_value = list(documents)
 
         result = graph.input_domain_node(state)
 
+    return result, mock_configuration, mock_class
+
+
+@pytest.mark.parametrize(
+    "configuration",
+    [
+        {"enable_intent_detection": False},
+        {"enable_intent_detection": None},
+        {"intent_domains": []},
+        {"intent_domains": None},
+    ],
+    ids=["disabled", "flag missing", "no domain", "domains missing"],
+)
+def test_disabled_or_unconfigured_detection_touches_nothing(configuration):
+    # Neither the embedding configuration nor the domain index is read.
+    graph = _graph(**configuration)
+    state = GraphState(current_query="Che copertura ho?", domain=["insurance"])
+
+    result, mock_configuration, mock_class = _run_node(
+        graph, state, ["insurance"], [_domain_document("insurance", 0.9)]
+    )
+
+    mock_configuration.assert_not_called()
+    mock_class.assert_not_called()
+    graph.utility_llm.assert_not_called()
+    assert result.domain is None
+
+
+def test_an_empty_domain_index_skips_retrieval_and_llm():
+    graph = _graph()
+    state = GraphState(current_query="Che copertura ho?")
+
+    result, _, mock_class = _run_node(graph, state, [])
+
+    retriever = mock_class.return_value
     retriever.get_domains.assert_called_once_with()
     retriever.invoke.assert_not_called()
     graph.utility_llm.assert_not_called()
     assert result.domain is None
 
 
-def test_no_domain_configured_clears_the_intent_marker():
+@pytest.mark.parametrize(
+    "configuration, indexed_domains",
+    [
+        ({"enable_intent_detection": False}, ["insurance"]),
+        ({"intent_domains": []}, ["insurance"]),
+        ({}, []),
+    ],
+    ids=["disabled", "no domain", "empty index"],
+)
+def test_a_skipped_detection_clears_the_intent_marker(configuration, indexed_domains):
     # analyze_and_rewrite_query_node parks NEW_QUESTION in the same field, and
     # opensearch_retriever_node reads it back as a domain filter: leaving it in
     # place would filter retrieval on a domain that does not exist.
-    graph = _graph()
+    graph = _graph(**configuration)
     state = GraphState(current_query="Che copertura ho?", domain=["NEW_QUESTION"])
 
-    with patch(
-        "app.rag.agentic_rag.get_embedding_model_configuration", return_value={}
-    ), patch("app.rag.agentic_rag.OpenSearchDomainDocumentsRetriever") as mock_class:
-        mock_class.return_value.get_domains.return_value = []
-
-        result = graph.input_domain_node(state)
+    result, _, _ = _run_node(graph, state, indexed_domains)
 
     assert result.domain is None
 
@@ -92,39 +138,25 @@ def test_domain_configured_runs_detection():
     graph = _graph()
     state = GraphState(current_query="Che copertura ho?", domain=["NEW_QUESTION"])
 
-    with patch(
-        "app.rag.agentic_rag.get_embedding_model_configuration", return_value={}
-    ), patch("app.rag.agentic_rag.OpenSearchDomainDocumentsRetriever") as mock_class:
-        retriever = mock_class.return_value
-        retriever.get_domains.return_value = ["insurance"]
-        retriever.invoke.return_value = [_domain_document("insurance", 0.9)]
+    result, _, mock_class = _run_node(
+        graph, state, ["insurance"], [_domain_document("insurance", 0.9)]
+    )
 
-        result = graph.input_domain_node(state)
-
-    retriever.invoke.assert_called_once_with("Che copertura ho?")
+    mock_class.return_value.invoke.assert_called_once_with("Che copertura ho?")
     graph.utility_llm.assert_not_called()
     assert result.domain == ["insurance"]
 
 
-def test_below_threshold_fallback_reuses_the_configured_domains():
+def test_below_threshold_fallback_offers_the_domains_of_the_tenant():
     graph = _graph()
     state = GraphState(current_query="Che copertura ho?")
 
-    with patch(
-        "app.rag.agentic_rag.get_embedding_model_configuration", return_value={}
-    ), patch(
-        "app.rag.agentic_rag.OpenSearchDomainDocumentsRetriever"
-    ) as mock_class, patch.object(
+    with patch.object(
         RagGraph, "_llm_input_domain", return_value=Domain(domain=["insurance"])
     ) as mock_llm_domain:
-        retriever = mock_class.return_value
-        retriever.get_domains.return_value = ["insurance"]
-        retriever.invoke.return_value = [_domain_document("insurance", 0.1)]
+        result, _, _ = _run_node(
+            graph, state, ["insurance"], [_domain_document("insurance", 0.1)]
+        )
 
-        result = graph.input_domain_node(state)
-
-    # One read of the configured domains, shared between the early-exit check
-    # and the fallback candidates.
-    retriever.get_domains.assert_called_once_with()
-    mock_llm_domain.assert_called_once_with("Che copertura ho?", {"insurance"})
+    mock_llm_domain.assert_called_once_with("Che copertura ho?", INTENT_DOMAINS)
     assert result.domain == ["insurance"]

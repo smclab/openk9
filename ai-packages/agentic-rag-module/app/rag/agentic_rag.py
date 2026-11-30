@@ -486,6 +486,28 @@ class Domain(BaseModel):
         return v
 
 
+def _llm_domain_candidates(intent_domains, documents, limit):
+    """The domains of the tenant offered to the LLM: first the ones with a
+    domain document among ``documents``, by their best score, then the others
+    in the order of the tenant; the first ``limit`` of them, all with None."""
+    best_scores = {}
+    for doc in documents:
+        domain, score = doc.metadata["domain"], doc.metadata["score"]
+        best_scores[domain] = max(score, best_scores.get(domain, score))
+    ranked = sorted(
+        intent_domains,
+        key=lambda d: (d["name"] not in best_scores, -best_scores.get(d["name"], 0)),
+    )
+    return ranked if limit is None else ranked[:limit]
+
+
+def _format_domains(intent_domains) -> str:
+    return "\n".join(
+        f"- {d['name']}: {d['description']}" if d["description"] else f"- {d['name']}"
+        for d in intent_domains
+    )
+
+
 class TargetLanguage(BaseModel):
     language: str = Field(
         "Italian",
@@ -1162,12 +1184,12 @@ class RagGraph:
         Your task is to:
         1. Analyze the user's query
         2. Identify the main intents
-        3. Assign the query to one or more of the available domains
+        3. Assign the query to the one available domain it belongs to most
         4. If no domain seems appropriate, return an empty string
 
         ---
 
-        AVAILABLE DOMAINS:
+        AVAILABLE DOMAINS (name: description):
         {possible_domains}
 
         ---
@@ -1194,7 +1216,7 @@ class RagGraph:
         raw_output = chain.invoke(
             {
                 "query": query,
-                "possible_domains": possible_domains,
+                "possible_domains": _format_domains(possible_domains),
                 "format_instructions": format_instructions,
             }
         )
@@ -1283,6 +1305,27 @@ class RagGraph:
 
     def input_domain_node(self, state: GraphState) -> GraphState:
         query = state.current_query
+        intent_domains = self.configuration.get("intent_domains") or []
+
+        # The field must be cleared whenever no domain is detected:
+        # analyze_and_rewrite_query_node parks the NEW_QUESTION intent marker
+        # in it, history_handler_node the domain of the previous turn, and
+        # opensearch_retriever_node reads it back as a domain filter.
+        if not self.configuration.get("enable_intent_detection"):
+            state.domain = None
+            logger.info(
+                f"[input_domain] domain=None source=disabled {self._log_context()}"
+            )
+            return state
+
+        if not intent_domains:
+            state.domain = None
+            logger.info(
+                f"[input_domain] domain=None source=not_configured "
+                f"{self._log_context()}"
+            )
+            return state
+
         embedding_model_configuration = get_embedding_model_configuration(
             grpc_host=self.configuration.get("grpc_host_datasource"),
             tenant_id=self.configuration.get("tenant_id"),
@@ -1297,22 +1340,22 @@ class RagGraph:
             search_text=query,
         )
 
-        configured_domains = retriever.get_domains()
-
-        # Domain filtering is opt-in: with no labelled document in the domain
-        # index there is nothing to detect, so neither the query embedding nor
-        # the LLM fallback is worth paying for. The field must be cleared:
-        # analyze_and_rewrite_query_node parks the NEW_QUESTION intent marker in
-        # it and opensearch_retriever_node reads it back as a domain filter.
-        if not configured_domains:
+        # With no labelled document in the domain index there is nothing to
+        # detect, so neither the query embedding nor the LLM is paid for.
+        if not retriever.get_domains():
             state.domain = None
             logger.info(
-                f"[input_domain] domain=None source=not_configured "
+                f"[input_domain] domain=None source=no_domain_documents "
                 f"{self._log_context()}"
             )
             return state
 
-        retrieved_docs = retriever.invoke(query)
+        # A domain document labelled with a domain the tenant does not have
+        # would filter on a domain no content belongs to: it is ignored.
+        names = {d["name"] for d in intent_domains}
+        retrieved_docs = [
+            doc for doc in retriever.invoke(query) if doc.metadata["domain"] in names
+        ]
 
         if logger.isEnabledFor(logging.DEBUG):
             logger.debug(
@@ -1327,26 +1370,37 @@ class RagGraph:
                     f"score={doc.metadata['score']}"
                 )
 
-        high_score_docs = []
-        found_domains = set()
-        for doc in retrieved_docs:
-            score = doc.metadata["score"]
-            if score >= self.configuration.get("domain_threshold"):
-                high_score_docs.append(doc)
-                found_domains.add(doc.metadata["domain"])
+        found_domains = list(
+            dict.fromkeys(
+                doc.metadata["domain"]
+                for doc in retrieved_docs
+                if doc.metadata["score"] >= self.configuration.get("domain_threshold")
+            )
+        )
 
-        if len(found_domains) > 0:
-            state.domain = list(found_domains)
+        if found_domains:
+            state.domain = found_domains
             source = "threshold"
         else:
-            found_domains = set(configured_domains)
-
+            candidates = _llm_domain_candidates(
+                intent_domains, retrieved_docs, self.configuration.get("llm_candidates")
+            )
             logger.debug(
                 f"[input_domain] no domain above threshold, falling back to "
-                f"LLM domain detection with candidates={found_domains}"
+                f"LLM domain detection with candidates="
+                f"{[d['name'] for d in candidates]}"
             )
-            llm_domain = self._llm_input_domain(query, found_domains)
-            state.domain = llm_domain.domain
+            state.domain = None
+            if candidates:
+                answer = self._llm_input_domain(query, candidates).domain or []
+                offered = {d["name"] for d in candidates}
+                # A domain that was not offered would filter out every document.
+                state.domain = [d for d in answer if d in offered] or None
+                if state.domain != (answer or None):
+                    logger.warning(
+                        f"[input_domain] LLM domains {answer} not offered: "
+                        f"kept {state.domain}"
+                    )
             source = "llm"
 
         logger.info(
@@ -1371,6 +1425,11 @@ class RagGraph:
                 "(intent detection skipped)"
             )
             return "rag_router"
+        if not self.configuration.get("enable_intent_detection"):
+            # input_domain_node clears the domain the turn carries: the
+            # NEW_QUESTION marker or the domain of a previous turn.
+            logger.info("[intent_detection] disabled -> input_domain")
+            return "input_domain"
         if not state.domain or "NEW_QUESTION" in state.domain:
             logger.info(f"[intent_detection] domain={state.domain} -> input_domain")
             return "input_domain"

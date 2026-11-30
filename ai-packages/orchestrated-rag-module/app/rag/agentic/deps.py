@@ -51,7 +51,7 @@ class AgenticDeps:
     #: storia della conversazione prima del turno (impostata da run_orchestrator): il Verifier la
     #: legge per capire una domanda di follow-up, che da sola non ha senso
     message_history: list = field(default_factory=list)
-    #: domini ammessi (get_domains) iniettati nel prompt del Discovery e validati a runtime
+    #: domini del tenant iniettati nel prompt del Discovery e validati a runtime
     allowed_domains: list[str] = field(default_factory=list)
     #: domini rilevati dall'intent detection per QUESTA query (equivalente di ``state.domain``):
     #: diventano il filtro ``keywordKey="domain"`` del retrieval. Distinti da ``allowed_domains``,

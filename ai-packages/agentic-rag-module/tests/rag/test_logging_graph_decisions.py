@@ -85,13 +85,17 @@ def _domain_graph(threshold=0.5):
         "tenant_id": "litwick",
         "grpc_host_datasource": "datasource:50051",
         "grpc_host_embedding": "embedding:50052",
+        "enable_intent_detection": True,
     }
     return graph
 
 
 def _run_domain_node(graph, documents, configured_domains):
     """Run the node with the domain retriever mocked: the configured domains
-    are the labels the index carries, not a configuration key."""
+    are the ones of the tenant, and the labels the domain index carries."""
+    graph.configuration["intent_domains"] = [
+        {"name": name, "description": ""} for name in configured_domains
+    ]
     state = GraphState(current_query="Quali corsi avete?")
 
     with (

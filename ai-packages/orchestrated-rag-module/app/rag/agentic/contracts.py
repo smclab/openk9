@@ -55,7 +55,7 @@ class RetrieveRequest(BaseModel):
         None,
         description=(
             "Filtro dominio. I valori ammessi sono iniettati come XML <domains> nel system "
-            "prompt del Discovery e validati a runtime contro get_domains(). Un dominio "
+            "prompt del Discovery e validati a runtime contro i domini del tenant. Un dominio "
             "inventato viene scartato (= nessun filtro)."
         ),
     )

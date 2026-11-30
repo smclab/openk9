@@ -332,7 +332,18 @@ def test_the_domain_and_where_it_came_from_are_reported(monkeypatch, caplog):
     monkeypatch.setattr(intent, "get_embedding_model_configuration", lambda **_: {})
 
     with caplog.at_level(logging.INFO, logger="app"):
-        asyncio.run(intent.detect_domains(query=QUERY, deps=_deps(domain_threshold=0.8)))
+        asyncio.run(
+            intent.detect_domains(
+                query=QUERY,
+                deps=_deps(
+                    domain_threshold=0.8,
+                    intent_domains=[
+                        {"name": "orari", "description": ""},
+                        {"name": "tributi", "description": ""},
+                    ],
+                ),
+            )
+        )
 
     (record,) = _records(caplog, "[input_domain]")
     assert "domain=['orari'] source=threshold" in record.getMessage()

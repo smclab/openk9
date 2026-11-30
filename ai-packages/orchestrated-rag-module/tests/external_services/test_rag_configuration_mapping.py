@@ -224,7 +224,8 @@ def test_an_empty_json_config_yields_the_defaults():
         "parallel_discovery": False,
         # no default here: resolve_max_parallel_subtasks applies 3
         "max_parallel_subtasks": None,
-        "enable_intent_detection": True,
+        # off until the admin turns it on
+        "enable_intent_detection": False,
         "llm_candidates": None,
         "intent_domains": [],
         "orchestrator_prompt": None,

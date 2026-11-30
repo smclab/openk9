@@ -417,7 +417,7 @@ def get_rag_configuration(grpc_host, tenant_id, rag_type):
                 else None
             )
         else:
-            enable_intent_detection = json_config.get("enable_intent_detection", True)
+            enable_intent_detection = json_config.get("enable_intent_detection", False)
             domain_threshold = json_config.get("domain_threshold", 0.7)
             llm_candidates = None
 

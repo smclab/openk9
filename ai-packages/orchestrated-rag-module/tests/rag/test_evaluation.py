@@ -201,6 +201,7 @@ def _turn(monkeypatch, *, real_time, judges=None, with_verifier=False):
                     judges,
                     enable_real_time_evaluation=real_time,
                     enable_verifier=with_verifier or not real_time,
+                    enable_intent_detection=True,
                 ),
                 store=store,
                 chat_id="c1",

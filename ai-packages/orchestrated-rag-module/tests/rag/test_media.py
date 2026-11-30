@@ -281,7 +281,7 @@ def _turn(monkeypatch, *, search_text, media, history=None):
         prompts.append((_instructions(messages), messages[-1].parts[-1].content))
         return ModelResponse(parts=[TextPart("Le immagini mostrano due cantieri.")])
 
-    deps = _deps(media=media, enable_verifier=True)
+    deps = _deps(media=media, enable_verifier=True, enable_intent_detection=True)
     deps.orchestrator_model = FunctionModel(model)
     deps.retrieve_fn = lambda **kwargs: searches.append(kwargs) or [
         {"document_id": "d1", "content": "Cantiere di via Roma", "title": "Foto 1"},

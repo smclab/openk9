@@ -210,7 +210,8 @@ def test_an_empty_json_config_yields_the_defaults():
             "guardrail_categories": [],
         },
         "domain_threshold": 0.7,
-        "enable_intent_detection": True,
+        # off until the admin turns it on
+        "enable_intent_detection": False,
         "llm_candidates": None,
         "intent_domains": [],
         "query_image_to_llm": True,
