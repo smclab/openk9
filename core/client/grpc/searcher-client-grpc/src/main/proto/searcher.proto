@@ -28,7 +28,9 @@ package grpc;
 service Searcher {
   rpc QueryParser(QueryParserRequest) returns (QueryParserResponse) {}
   rpc SuggestionsQueryParser(QueryParserRequest) returns (SuggestionsResponse) {}
-  rpc QueryAnalysis(QueryAnalysisRequest) returns (QueryAnalysisResponse) {}
+  rpc QueryAnalysis(QueryAnalysisRequest) returns (QueryAnalysisResponse) {
+    option deprecated = true;
+  }
   rpc GetLLMConfigurations(GetLLMConfigurationsRequest) returns (GetLLMConfigurationsResponse) {}
   rpc GetRAGConfigurations(GetRAGConfigurationsRequest) returns (GetRAGConfigurationsResponse) {}
   rpc GetEmbeddingModelConfigurations(GetEmbeddingModelConfigurationsRequest) returns (GetEmbeddingModelConfigurationsResponse) {}
@@ -178,6 +180,7 @@ message SearchTokenRequest {
 
 
 message QueryAnalysisRequest {
+  option deprecated = true;
   string searchText = 1;
   repeated QueryAnalysisToken tokens = 2;
   string virtualHost = 3 [deprecated = true];
@@ -210,6 +213,7 @@ enum RAGType {
 }
 
 message QueryAnalysisToken {
+  option deprecated = true;
   string text = 1;
   int32 start = 2;
   int32 end = 3;
@@ -218,6 +222,7 @@ message QueryAnalysisToken {
 }
 
 message QueryAnalysisTokens {
+  option deprecated = true;
   string text = 1;
   int32 start = 2;
   int32 end = 3;
@@ -226,6 +231,7 @@ message QueryAnalysisTokens {
 }
 
 message QueryAnalysisSearchToken {
+  option deprecated = true;
   TokenType tokenType = 1;
   string value = 2;
   float score = 3;
@@ -239,6 +245,7 @@ message QueryAnalysisSearchToken {
 }
 
 message QueryAnalysisResponse {
+  option deprecated = true;
   string searchText = 1;
   repeated QueryAnalysisTokens analysis = 2;
 }
