@@ -136,7 +136,7 @@ class DocumentRef(BaseModel):
 class OrchestratorOutput(BaseModel):
     """Output finale dell'orchestratore (output_type dell'Agent)."""
 
-    status: Literal["ok", "unanswerable", "error"]
+    status: Literal["ok", "unanswerable"]
     message: str
     used_document_ids: list[str] = Field(
         default_factory=list,

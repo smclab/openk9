@@ -94,8 +94,9 @@ Procedure:
 6. Fill `used_document_ids` with exactly the document ids you actually used.
 7. Set status:
    - "ok" when you produced a grounded answer,
-   - "unanswerable" when the documents cannot answer the question,
-   - "error" only for unexpected failures.
+   - "unanswerable" when the documents cannot answer the question.
+   A tool that answers "limit reached" or "no results" is not a failure: set the status from the
+   documents you have.
 
 Never use general knowledge to fill gaps. Never fabricate document ids or facts not present in the
 returned documents."""
