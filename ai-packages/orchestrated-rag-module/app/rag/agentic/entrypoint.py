@@ -396,6 +396,8 @@ async def run_turn(
             if chat_sequence_number > 1
             else []
         )
+        if chat_sequence_number > 1:
+            citations.restore(deps, await asyncio.to_thread(store.load_sources, chat_id))
         guard = output_guardrail_options(
             guardrails_configuration, search_text=search_text, deps=deps
         )
@@ -419,6 +421,7 @@ async def run_turn(
                 message_history=result.all_messages(),
                 evaluation_fields=evaluation_fields,
                 verification=verification,
+                sources=citations.sources(deps),
             )
             record_turn(
                 turn_span,

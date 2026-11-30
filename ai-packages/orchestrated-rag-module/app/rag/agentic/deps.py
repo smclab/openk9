@@ -85,9 +85,11 @@ class AgenticDeps:
     #: frasi che l'ultimo rifiuto del Verifier chiede di cercare: le deleghe di correzione le
     #: portano al Discovery negli ``hints`` (vedi ``orchestrator.with_repair_claims``)
     repair_claims: list[str] = field(default_factory=list)
-    #: numero di fonte di ogni documento consegnato all'orchestratore (id -> n), assegnato alla
-    #: consegna e stabile nel turno: e' il ``[n]`` dei marcatori della risposta
-    source_ordinals: dict = field(default_factory=dict)
+    #: lista delle fonti della conversazione (n -> {document_id, title, url}): parte da quella dei
+    #: turni precedenti (chat salvata o history del client) e ogni documento consegnato
+    #: all'orchestratore vi prende il suo numero alla prima consegna. E' il ``[n]`` dei marcatori
+    #: della risposta, stabile per tutta la conversazione
+    sources: dict = field(default_factory=dict)
     #: sotto-domande delegate al Discovery in questo turno (tetto: ``MAX_DISCOVERIES_PER_TURN``)
     discoveries_run: int = 0
     #: ricerche del retriever fatte in questo turno (testo normalizzato e filtri): una ricerca

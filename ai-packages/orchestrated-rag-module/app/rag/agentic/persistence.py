@@ -42,6 +42,11 @@ The shape, as the code that reads it expects:
 ``channel_values.messages`` holds the serialized PydanticAI history (round trip through
 ``ModelMessagesTypeAdapter``), or, in a chat started with agentic-rag-module, its messages.
 
+``channel_values.sources`` holds the source list of the conversation (``ordinal``,
+``document_id``, ``title``, ``url``), so that a document keeps its number in the next turns. A
+chat saved before the list existed rebuilds it from the search results in its history:
+:func:`sources_from_history`.
+
 ``tests/rag/test_chat_persistence.py`` runs the store against OpenSearch when
 ``OPENSEARCH_TEST_HOST`` is set.
 """
@@ -208,6 +213,7 @@ def build_checkpoint(
     ts: Optional[str] = None,
     evaluation_fields: Optional[dict] = None,
     verification: Optional[dict] = None,
+    sources: Optional[list] = None,
 ) -> dict:
     """The checkpoint dictionary, before JSON serialization."""
     channel_values = {
@@ -228,6 +234,9 @@ def build_checkpoint(
         channel_values["citation_ordinals"] = {
             str(ref.ordinal): ref.document_id for ref in numbered
         }
+    # la lista delle fonti della conversazione, che il turno successivo ricarica
+    if sources is not None:
+        channel_values["sources"] = sources
     # gli esiti della valutazione in tempo reale, nei campi di agentic-rag-module
     channel_values.update(evaluation_fields or {})
     # il verdetto del Verifier (#2785), che get_chat riporta con il turno
@@ -282,6 +291,7 @@ class OpenSearchConversationStore:
         ts: Optional[str] = None,
         evaluation_fields: Optional[dict] = None,
         verification: Optional[dict] = None,
+        sources: Optional[list] = None,
     ) -> None:
         self._ensure_index()
         latest = self._latest_doc(chat_id)
@@ -303,6 +313,7 @@ class OpenSearchConversationStore:
             ts=ts,
             evaluation_fields=evaluation_fields,
             verification=verification,
+            sources=sources,
         )
         document = {
             "thread_id": chat_id,
@@ -319,6 +330,47 @@ class OpenSearchConversationStore:
             return []
         checkpoint = json.loads(latest.get("checkpoint", "{}"))
         return deserialize_messages(checkpoint.get("channel_values", {}).get("messages"))
+
+    def load_sources(self, chat_id: str) -> list:
+        """The source list of the conversation from the latest checkpoint of the thread, or
+        rebuilt from its history when the chat was saved before the list existed."""
+        latest = self._latest_doc(chat_id)
+        if not latest:
+            return []
+        values = json.loads(latest.get("checkpoint", "{}")).get("channel_values", {})
+        if "sources" in values:
+            return values["sources"]
+        return sources_from_history(values.get("messages"), values.get("context"))
+
+
+def sources_from_history(messages, context) -> list:
+    """The source list of a chat saved before the list existed, from its search results.
+
+    Every document that a ``discover`` or ``discover_many`` result of the saved history delivered,
+    numbered in the order of its first delivery, as the turns number them now: the first turn
+    keeps its numbers, the later ones, which counted again from 1, do not. The results carry no
+    url: it comes from the documents the latest turn cited (``context``), when they are among them.
+    A chat of agentic-rag-module has no such results, and gets an empty list.
+    """
+    urls = {
+        metadata.get("document_id"): metadata.get("url")
+        for metadata in ((item.get("kwargs") or {}).get("metadata") or {} for item in context or [])
+    }
+    titles: dict = {}
+    for message in messages or []:
+        for part in message.get("parts") or [] if isinstance(message, dict) else []:
+            content = part.get("content")
+            if part.get("part_kind") != "tool-return" or not isinstance(content, dict):
+                continue
+            for result in [content, *content.get("subtasks", [])]:
+                for document in result.get("documents", []):
+                    document_id = document.get("document_id")
+                    if document_id and document_id not in titles:
+                        titles[document_id] = document.get("title")
+    return [
+        {"ordinal": n, "document_id": document_id, "title": title, "url": urls.get(document_id)}
+        for n, (document_id, title) in enumerate(titles.items(), 1)
+    ]
 
 
 def messages_from_chat_history(chat_history) -> list:
@@ -350,9 +402,20 @@ class FrontendConversationStore:
 
     def __init__(self, chat_history=None):
         self._messages = messages_from_chat_history(chat_history)
+        # the sources of every turn, as the client got them in the DOCUMENT events: number, title,
+        # url and, from a client that sends it, the document id
+        self._sources = [
+            source
+            for item in chat_history or []
+            for source in item.get("sources") or []
+            if isinstance(source, dict)
+        ]
 
     def save_turn(self, **_ignored) -> None:
         """No-op: the client sends the history again with the next turn."""
 
     def load_message_history(self, chat_id: str) -> list:
         return list(self._messages)
+
+    def load_sources(self, chat_id: str) -> list:
+        return list(self._sources)

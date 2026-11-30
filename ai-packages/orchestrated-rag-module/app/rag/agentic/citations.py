@@ -23,11 +23,14 @@ are the ``used_document_ids`` of the answer: a client that does not render the m
 show them as text.
 
 - Every document delivered to the orchestrator gets a source number when it is
-  delivered, one per document for the whole turn: a document that a second
-  delegation delivers again keeps its number. The orchestrator writes ``[n]``
-  at the end of each sentence it takes from source ``n``.
-- Before the answer the SOURCES event lists every delivered source with its
-  number, so that a client can link ``[n]`` while the text arrives.
+  first delivered, one per document for the whole conversation: a document that
+  a later delegation or a later turn delivers again keeps its number. The
+  orchestrator writes ``[n]`` at the end of each sentence it takes from source
+  ``n``.
+- The source list of the conversation (number, document id, title, url) is
+  saved with every turn and restored with the history: :func:`restore`.
+- Before the answer the SOURCES event lists every source of the conversation
+  with its number, so that a client can link ``[n]`` while the text arrives.
 - At the end the markers decide which sources the answer used: the DOCUMENT
   events carry only those, each with its number and the quotes the answer took
   from it. An answer with no marker falls back to ``used_document_ids``.
@@ -74,21 +77,49 @@ def instructions(retrieve_citations: bool) -> str:
 
 
 def source_number(deps: AgenticDeps, document_id: str) -> int:
-    """The source number of a delivered document: the next one, or the one it already has."""
-    return deps.source_ordinals.setdefault(document_id, len(deps.source_ordinals) + 1)
+    """The source number of a delivered document: the one it already has in the conversation,
+    or the next one after the highest taken."""
+    for ordinal, source in deps.sources.items():
+        if source["document_id"] == document_id:
+            return ordinal
+    ordinal = max(deps.sources, default=0) + 1
+    record = deps.discovered.get(document_id, {})
+    deps.sources[ordinal] = {
+        "document_id": document_id,
+        "title": record.get("title"),
+        "url": record.get("url"),
+    }
+    return ordinal
+
+
+def restore(deps: AgenticDeps, saved) -> None:
+    """Start the source list of the turn from the one of the earlier turns.
+
+    ``saved`` is the list as :func:`sources` gives it, from the saved chat or from the sources of
+    the ``chatHistory`` of the client. An entry without a number is skipped; a number already
+    taken keeps its first document. An entry without the document id (a client that does not send
+    it) still takes its number, so that no new document gets it, but a document found again
+    cannot be recognized and takes a new one.
+    """
+    for entry in saved or []:
+        try:
+            ordinal = int(entry["ordinal"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        deps.sources.setdefault(
+            ordinal,
+            {
+                "document_id": entry.get("document_id"),
+                "title": entry.get("title"),
+                "url": entry.get("url"),
+            },
+        )
 
 
 def sources(deps: AgenticDeps) -> list[dict]:
-    """Every source delivered in the turn with its number: the chunk of the SOURCES event."""
-    return [
-        {
-            "ordinal": ordinal,
-            "document_id": document_id,
-            "title": deps.discovered.get(document_id, {}).get("title"),
-            "url": deps.discovered.get(document_id, {}).get("url"),
-        }
-        for document_id, ordinal in deps.source_ordinals.items()
-    ]
+    """The source list of the conversation in the order of the numbers: the chunk of the
+    SOURCES event, and what the turn saves."""
+    return [{"ordinal": ordinal, **deps.sources[ordinal]} for ordinal in sorted(deps.sources)]
 
 
 def _normalize(text: str) -> str:
@@ -132,7 +163,11 @@ def cited_refs(deps: AgenticDeps, output: OrchestratorOutput) -> list[DocumentRe
     """
     if not deps.llm_configuration.get("retrieve_citations"):
         return discovery.resolve_document_refs(deps, output.used_document_ids)
-    by_ordinal = {ordinal: document_id for document_id, ordinal in deps.source_ordinals.items()}
+    by_ordinal = {
+        ordinal: source["document_id"]
+        for ordinal, source in deps.sources.items()
+        if source["document_id"]
+    }
     cited, invented = {}, []
     for match in MARKER.finditer(output.message or ""):
         ordinal = int(match.group(1))
@@ -147,8 +182,9 @@ def cited_refs(deps: AgenticDeps, output: OrchestratorOutput) -> list[DocumentRe
         return discovery.resolve_document_refs(deps, output.used_document_ids)
     quotes = _valid_quotes(output.citations, cited, deps)
     refs = discovery.resolve_document_refs(deps, [cited[ordinal] for ordinal in sorted(cited)])
+    ordinal_of = {document_id: ordinal for ordinal, document_id in cited.items()}
     for ref in refs:
-        ref.ordinal = deps.source_ordinals[ref.document_id]
+        ref.ordinal = ordinal_of[ref.document_id]
         ref.quotes = quotes.get(ref.ordinal, [])
     logger.debug(f"[citations] {len(cited)} of {len(by_ordinal)} delivered sources cited")
     return refs
