@@ -751,6 +751,12 @@ class RagGraph:
         return bool(self.configuration.get("media")) and is_blank_query(query)
 
     def input_guardrail_node(self, state: GraphState) -> GraphState:
+        # A logged-in conversation reloads its state from the checkpoint, so
+        # the outcome of the previous turn has to be cleared before this query
+        # is evaluated on its own.
+        state.guardrail_check = False
+        state.guardrail_category = None
+
         if self._is_media_only_query(state.current_query):
             logger.debug("[input_guardrail] skipped (media-only query)")
             return state
