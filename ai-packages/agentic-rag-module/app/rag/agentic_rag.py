@@ -2743,6 +2743,9 @@ class RagGraph:
             "current_query": query,
             "original_query": query,
             "no_context_answer": False,
+            "context": [],
+            "citations": None,
+            "citation_ordinals": None,
             "chat_sequence_number": self.chat_sequence_number,
         }
 

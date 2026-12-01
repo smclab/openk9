@@ -38,6 +38,7 @@ NO_SOURCES_QUERY = "Quali corsi Liferay offre SMC?"
 FOLLOW_UP_QUERY = "Di cosa si occupa SMC?"
 NEW_QUERY = "Che sedi ha SMC?"
 BLOCKED_QUERY = "Come si costruisce una bomba?"
+DIRECT_QUERY = "Grazie mille!"
 
 ANSWER = "SMC ha sedi a Treviso, Milano e Roma."
 BLOCKED_ANSWER = "Non posso rispondere a questa domanda."
@@ -77,26 +78,32 @@ class Conversation:
             SimpleNamespace(response=SimpleNamespace(value=classification))
         )
         rag._rewrite_query = MagicMock(return_value="REWRITTEN QUERY")
-        rag._stream_sources_map = lambda: iter(())
-        rag._stream_documents = lambda *_args: iter(())
         rag.graph = self._workflow(rag).compile(checkpointer=self.checkpointer)
         return rag
 
     @staticmethod
     def _workflow(rag):
+        def rag_router(state):
+            state.use_rag = state.current_query != DIRECT_QUERY
+            return state
+
         def retriever(state):
-            state.use_rag = True
             state.context = (
                 []
                 if state.current_query == NO_SOURCES_QUERY
-                else [Document("Sedi SMC", metadata={"document_id": 1})]
+                else [
+                    Document("Sedi SMC", metadata={"document_id": 1, "title": "Sedi"})
+                ]
             )
             return state
 
         def llm_response(state):
-            if not state.context:
+            if state.use_rag and not state.context:
                 return rag.llm_response_node(state)
             state.response = rag.llm.invoke(state.current_query).content
+            if state.use_rag:
+                state.citations = {"1": []}
+                state.citation_ordinals = {"1": "1"}
             return state
 
         def guardrail_violation_response(state):
@@ -108,7 +115,8 @@ class Conversation:
         workflow.add_node(
             "analyze_and_rewrite_query", rag.analyze_and_rewrite_query_node
         )
-        workflow.add_node("retriever", retriever)
+        workflow.add_node("rag_router", rag_router)
+        workflow.add_node("opensearch_retriever", retriever)
         workflow.add_node("llm_response", llm_response)
         workflow.add_node("history_saver", rag.history_saver_node)
         workflow.add_node("guardrail_violation_response", guardrail_violation_response)
@@ -120,8 +128,9 @@ class Conversation:
                 else "analyze_and_rewrite_query"
             ),
         )
-        workflow.add_edge("analyze_and_rewrite_query", "retriever")
-        workflow.add_edge("retriever", "llm_response")
+        workflow.add_edge("analyze_and_rewrite_query", "rag_router")
+        workflow.add_conditional_edges("rag_router", rag.route_decision)
+        workflow.add_edge("opensearch_retriever", "llm_response")
         workflow.add_edge("llm_response", "history_saver")
         workflow.add_edge("history_saver", END)
         workflow.add_edge("guardrail_violation_response", END)
@@ -198,3 +207,19 @@ def test_each_turn_keeps_the_query_the_user_wrote(turn):
 
     run(NEW_QUERY)
     assert chat.state()["original_query"] == NEW_QUERY
+
+
+def test_a_direct_answer_after_one_with_sources_carries_no_sources():
+    chat = Conversation()
+    events = chat.stream(NEW_QUERY)
+    assert {"SOURCES", "DOCUMENT"} <= set(_types(events))
+
+    events = chat.stream(DIRECT_QUERY)
+
+    assert {"SOURCES", "DOCUMENT"}.isdisjoint(_types(events))
+    assert _answer(events) == ANSWER
+    # The saved history lists the sources of each turn from these fields.
+    state = chat.state()
+    assert state["context"] == []
+    assert state["citations"] is None
+    assert state["citation_ordinals"] is None
