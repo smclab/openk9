@@ -23,7 +23,8 @@ answer has been streamed, before the turn is saved:
 - the routing: was searching the documents, or not, the right call for the
   question (the tool calling template of Phoenix, with the tool description of
   the tenant);
-- every document delivered to the orchestrator: is it relevant to the question;
+- every document delivered to the orchestrator, with the text it was given:
+  is it relevant to the question;
 - the answer: is it clear.
 
 The verdicts are not SSE events: they go into the saved turn, in the fields of
@@ -39,6 +40,7 @@ from phoenix.evals import TOOL_CALLING_PROMPT_TEMPLATE
 from pydantic import BaseModel, Field
 from pydantic_ai import Agent
 
+from app.rag.agentic import citations
 from app.rag.agentic.contracts import OrchestratorOutput
 from app.rag.agentic.deps import AgenticDeps
 from app.utils.logger import get_logger
@@ -135,7 +137,7 @@ async def run_evaluations(
         return (await agent.run(prompt, usage=deps.usage, conversation_id=deps.chat_id)).output
 
     documents = [
-        (document_id, deps.discovered.get(document_id, {}).get("content", ""))
+        (document_id, citations.delivered_text(deps, document_id))
         for document_id in (deps.delivered_ids if used_rag else [])
     ]
     router, response, *chunks = await asyncio.gather(

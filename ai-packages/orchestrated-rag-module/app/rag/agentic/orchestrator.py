@@ -202,7 +202,7 @@ def _serialize_discovery(outcome, deps: AgenticDeps) -> dict:
         "status": "ok",
         "documents": [
             {
-                "source": citations.source_number(deps, d.document_id),
+                "source": citations.deliver(deps, d.document_id, d.content),
                 "content": d.content,
                 "title": d.title,
                 "domain": d.domain,

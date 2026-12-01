@@ -34,7 +34,7 @@ from pydantic_ai.messages import ModelResponse, ToolCallPart
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 from pydantic_ai.models.test import TestModel
 
-from app.rag.agentic import discovery, orchestrator, verifier
+from app.rag.agentic import citations, discovery, orchestrator, verifier
 from app.rag.agentic.contracts import (
     SubAgentRequest,
     UnsupportedClaim,
@@ -93,6 +93,7 @@ def test_verifier_sees_the_delivered_documents_in_full():
         "d2": {"content": "candidato scartato", "title": "Altro"},
     }
     deps.delivered_ids = ["d1"]
+    citations.deliver(deps, "d1", LONG_TEXT)
 
     rendered = verifier._render_documents(deps)
 

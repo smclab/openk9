@@ -66,7 +66,7 @@ def _delivered(deps, *documents):
     """Documents delivered to the orchestrator, in this order, with their content."""
     for document_id, content in documents:
         deps.discovered[document_id] = {"content": content, "title": f"T-{document_id}"}
-        citations.source_number(deps, document_id)
+        citations.deliver(deps, document_id, content)
 
 
 def _output(message, used=(), quotes=None):
@@ -294,6 +294,19 @@ def test_only_the_quotes_really_in_the_source_are_kept():
     assert [(r.document_id, r.quotes) for r in refs] == [
         ("a", ["l’eccellenza dal 1995", "Sede a Treviso"])
     ]
+
+
+def test_a_quote_found_by_the_searches_but_not_delivered_is_dropped():
+    """The quotes are checked on the text the orchestrator read, not on every chunk found."""
+    deps = _deps(CITED)
+    deps.discovered["a"] = {"content": "Sede a Treviso. Fondata nel 1995.", "title": "T-a"}
+    citations.deliver(deps, "a", "Sede a Treviso.")
+
+    refs = citations.cited_refs(
+        deps, _output("Sede a Treviso [1].", quotes={"1": ["Sede a Treviso", "Fondata nel 1995"]})
+    )
+
+    assert [r.quotes for r in refs] == [["Sede a Treviso"]]
 
 
 def test_with_the_flag_off_the_used_sources_are_cited_without_number():

@@ -39,7 +39,7 @@ from pydantic_ai.messages import ModelResponse, TextPart, ToolCallPart
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 
 from app.rag import evaluations
-from app.rag.agentic import entrypoint, evaluation, guardrails, intent, orchestrator
+from app.rag.agentic import citations, entrypoint, evaluation, guardrails, intent, orchestrator
 from app.rag.agentic.contracts import OrchestratorOutput, VerificationOk
 from app.rag.agentic.deps import AgenticDeps
 from app.rag.agentic.persistence import build_checkpoint
@@ -80,6 +80,7 @@ def _deps(model=None, **rag_configuration):
     )
     deps.discovered = {"d1": {"content": "Il RUP e' Mario Rossi."}, "d2": {"content": "Altro."}}
     deps.delivered_ids = ["d1"]
+    citations.deliver(deps, "d1", "Il RUP e' Mario Rossi.")
     return deps
 
 
@@ -116,6 +117,20 @@ def test_only_the_delivered_documents_are_judged():
     )
 
     assert not any("Altro." in p for p in prompts)
+
+
+def test_the_judged_chunk_is_the_text_delivered_to_the_orchestrator():
+    """#2780: the chunks of the document that another delegation found without selecting them
+    are not judged."""
+    model, prompts = _judges()
+    deps = _deps(model)
+    deps.discovered["d1"]["content"] += " Chunk trovato e non scelto."
+
+    asyncio.run(evaluation.run_evaluations(question="q", output=OUTPUT, deps=deps, used_rag=True))
+
+    chunk_prompt = next(p for p in prompts if "with chunk_id d1" in p)
+    assert "Il RUP e' Mario Rossi." in chunk_prompt
+    assert "Chunk trovato e non scelto." not in chunk_prompt
 
 
 def test_without_a_search_no_document_is_judged():

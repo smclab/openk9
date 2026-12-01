@@ -122,6 +122,27 @@ def source_number(deps: AgenticDeps, document_id: str) -> int:
     return ordinal
 
 
+def deliver(deps: AgenticDeps, document_id: str, text: str) -> int:
+    """The source number of a document delivered to the orchestrator, keeping the text it was
+    given: what the Verifier and the judges read. ``deps.discovered`` joins every chunk the
+    searches found, also those the Discovery did not select; when two delegations deliver the same
+    document, only the delivered pieces are joined."""
+    ordinal = source_number(deps, document_id)
+    source = deps.sources[ordinal]
+    kept = source.get("text") or ""
+    if text and text not in kept:
+        source["text"] = f"{kept}\n{text}".strip()
+    return ordinal
+
+
+def delivered_text(deps: AgenticDeps, document_id: str) -> str:
+    """The text delivered to the orchestrator for a document, as :func:`deliver` kept it."""
+    for source in deps.sources.values():
+        if source["document_id"] == document_id:
+            return source.get("text") or ""
+    return ""
+
+
 def restore(deps: AgenticDeps, saved) -> None:
     """Start the source list of the turn from the one of the earlier turns.
 
@@ -148,7 +169,15 @@ def restore(deps: AgenticDeps, saved) -> None:
 
 def sources(deps: AgenticDeps) -> list[dict]:
     """The source list of the conversation in the order of the numbers: what the turn saves."""
-    return [{"ordinal": ordinal, **deps.sources[ordinal]} for ordinal in sorted(deps.sources)]
+    return [
+        {
+            "ordinal": ordinal,
+            "document_id": deps.sources[ordinal]["document_id"],
+            "title": deps.sources[ordinal]["title"],
+            "url": deps.sources[ordinal]["url"],
+        }
+        for ordinal in sorted(deps.sources)
+    ]
 
 
 def _normalize(text: str) -> str:
@@ -158,7 +187,8 @@ def _normalize(text: str) -> str:
 
 
 def _valid_quotes(citations: dict, cited: dict, deps: AgenticDeps) -> dict:
-    """The quotes of each marked source that are really in it, at most :data:`MAX_QUOTES`."""
+    """The quotes of each marked source that are really in the text delivered from it, at most
+    :data:`MAX_QUOTES`."""
     quotes = {}
     for key, raw in (citations or {}).items():
         try:
@@ -169,7 +199,8 @@ def _valid_quotes(citations: dict, cited: dict, deps: AgenticDeps) -> dict:
             # quoted but never marked: the markers win, they are what the reader sees
             logger.warning(f"[citations] source {ordinal} is quoted but carries no marker")
             continue
-        source = _normalize(deps.discovered.get(cited[ordinal], {}).get("content", ""))
+        # the text the orchestrator read, not every chunk the searches found for the document
+        source = _normalize(deps.sources[ordinal].get("text") or "")
         kept = quotes.setdefault(ordinal, [])
         for quote in raw if isinstance(raw, list) else [raw]:
             if not isinstance(quote, str) or not quote.strip() or len(kept) == MAX_QUOTES:

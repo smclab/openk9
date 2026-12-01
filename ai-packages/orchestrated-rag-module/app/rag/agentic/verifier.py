@@ -25,7 +25,7 @@ dell'orchestratore con le istruzioni di riparazione (cercare o togliere ogni aff
 supportata), consegnato come risposta sostitutiva. Attivo solo con flag ``enable_verifier``.
 
 Il giudizio e' solo di *grounding*, sugli stessi documenti consegnati all'orchestratore
-(``deps.delivered_ids``), interi. La storia della conversazione arriva al Verifier per dare senso a
+(``deps.delivered_ids``), con il testo che ha letto (``citations.deliver``). La storia della conversazione arriva al Verifier per dare senso a
 una domanda di follow-up, e perche' ripetere quello che un turno precedente ha gia' detto non e' un
 errore di grounding.
 """
@@ -110,15 +110,17 @@ def _cited_sources(deps: AgenticDeps, output: OrchestratorOutput) -> str:
 
 
 def _render_documents(deps: AgenticDeps) -> str:
-    """I documenti consegnati all'orchestratore, interi: il Verifier deve giudicare sullo stesso
-    contesto da cui la risposta e' stata scritta, non su un estratto. Ognuno con il suo numero di
-    fonte, quello dei marcatori, e non con l'id."""
+    """I documenti consegnati all'orchestratore, con il testo esatto che ha letto: il Verifier
+    deve giudicare sullo stesso contesto da cui la risposta e' stata scritta, non su un estratto
+    ne' sui chunk che il Discovery ha trovato senza sceglierli. Ognuno con il suo numero di fonte,
+    quello dei marcatori, e il titolo, non con l'id."""
     number_of = {source["document_id"]: n for n, source in deps.sources.items()}
     lines = []
     for doc_id in deps.delivered_ids:
-        rec = deps.discovered.get(doc_id, {})
+        source = deps.sources.get(number_of.get(doc_id), {})
         lines.append(
-            f"[source {number_of.get(doc_id)}] {rec.get('title') or ''}\n{rec.get('content') or ''}"
+            f"[source {number_of.get(doc_id)}] {source.get('title') or ''}\n"
+            f"{source.get('text') or ''}"
         )
     return "\n\n".join(lines) if lines else "(no documents available)"
 

@@ -217,3 +217,101 @@ def test_the_verifier_gets_the_used_sources_as_cited():
     output = OrchestratorOutput(status="ok", message="Le ferie sono 26 giorni.", used_sources=[1])
 
     assert verifier._cited_sources(deps, output) == "[1]"
+
+
+# --------------------------------------------------------------------------- #
+# #2780: the Verifier reads the text delivered to the orchestrator             #
+# --------------------------------------------------------------------------- #
+MANUALE_CHUNK_1 = "Le ferie sono 26 giorni l'anno."
+MANUALE_CHUNK_7 = "Chi lavora di notte ha 2 giorni di ferie in piu'."
+MANUALE = {"document_id": "id-8834", "title": "Manuale ferie", "url": "u1"}
+CONTRATTO = {"document_id": "id-5512", "title": "Contratto", "url": "u2"}
+FOUND = {
+    "Manuale ferie": [{**MANUALE, "content": MANUALE_CHUNK_1}],
+    "Contratto": [
+        {**MANUALE, "content": MANUALE_CHUNK_7},
+        {**CONTRATTO, "content": "Preavviso: 30 giorni."},
+    ],
+}
+
+
+def _discovery_by_title() -> FunctionModel:
+    """A Discovery that searches its sub-question and selects the candidates with that title."""
+
+    def model(messages, info: AgentInfo) -> ModelResponse:
+        question = messages[0].parts[-1].content
+        last = messages[-1].parts[-1]
+        if last.part_kind == "tool-return":
+            selection = next(t for t in info.output_tools if "Selection" in t.name)
+            ids = [c["document_id"] for c in last.content if c["title"] == question]
+            return ModelResponse(parts=[ToolCallPart(selection.name, {"document_ids": ids})])
+        return ModelResponse(parts=[ToolCallPart("retriever", {"question": question})])
+
+    return FunctionModel(model)
+
+
+def _two_delegations_turn(message):
+    """A turn whose first delegation delivers chunk 1 of the Manuale ferie and whose second finds
+    its chunk 7 without selecting it, and delivers the Contratto; the answer is ``message``.
+    Returns the deps and the prompt of the Verifier."""
+    prompts = []
+
+    def orchestrator_model(messages, info: AgentInfo) -> ModelResponse:
+        last = messages[-1].parts[-1]
+        ok = next((t for t in info.output_tools if "VerificationOk" in t.name), None)
+        if ok is not None:
+            prompts.append(last.content)
+            return ModelResponse(parts=[ToolCallPart(ok.name, {"status": "ok"})])
+        delegations = sum(1 for m in messages for p in m.parts if p.part_kind == "tool-return")
+        if delegations < 2:
+            question = ["Manuale ferie", "Contratto"][delegations]
+            return ModelResponse(
+                parts=[ToolCallPart("discover", {"request": {"question": question}})]
+            )
+        args = {"status": "ok", "message": message}
+        return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, args)])
+
+    deps = _deps(enable_verifier=True)
+    deps.orchestrator_model = FunctionModel(orchestrator_model)
+    deps.discovery_model = _discovery_by_title()
+    deps.retrieve_fn = lambda query, **_: [dict(record) for record in FOUND[query]]
+
+    async def turn():
+        async def passes_guardrail(_message):
+            return True
+
+        output, _, result = await orchestrator.run_orchestrator(
+            question="Quante ferie ho?", deps=deps
+        )
+        await orchestrator.verify_after_answer(
+            output=output, result=result, deps=deps, passes_guardrail=passes_guardrail
+        )
+
+    asyncio.run(turn())
+    return deps, prompts[0]
+
+
+def test_the_verifier_does_not_read_a_passage_the_orchestrator_did_not_read():
+    """Scenario: il Verifier non approva un passaggio che l'orchestratore non ha letto."""
+    _, prompt = _two_delegations_turn("Chi lavora di notte ha 2 giorni in piu' [1].")
+
+    assert MANUALE_CHUNK_1 in prompt
+    assert MANUALE_CHUNK_7 not in prompt
+
+
+def test_the_verifier_gets_each_source_with_number_and_title_and_no_id():
+    _, prompt = _two_delegations_turn("Le ferie sono 26 giorni [1].")
+
+    documents = prompt.split("Documents:\n", 1)[1]
+    assert documents == (
+        f"[source 1] Manuale ferie\n{MANUALE_CHUNK_1}\n\n"
+        "[source 2] Contratto\nPreavviso: 30 giorni."
+    )
+    assert "id-8834" not in prompt and "id-5512" not in prompt
+
+
+def test_discovered_still_gives_title_and_url_of_the_sources():
+    deps, _ = _two_delegations_turn("Le ferie sono 26 giorni [1].")
+
+    assert deps.discovered["id-8834"]["url"] == "u1"
+    assert deps.discovered["id-5512"]["title"] == "Contratto"
