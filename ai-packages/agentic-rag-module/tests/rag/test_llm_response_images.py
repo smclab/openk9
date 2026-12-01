@@ -158,6 +158,7 @@ def test_source_image_next_to_its_text():
 
 def test_a_source_image_keeps_the_number_of_its_source() -> None:
     graph = _graph(media=None)
+    graph.retrieve_citations = True
     graph.llm.return_value = SimpleNamespace(content="Il retro è verde [1].")
 
     result, _, _ = _run(

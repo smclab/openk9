@@ -177,6 +177,7 @@ def test_textless_matches_still_reach_the_model_with_the_instruction():
     # the instruction is the only thing standing between an empty context and
     # an invented answer, which is why it tells the model to say so plainly.
     graph, state = _graph(IMAGE, "")
+    graph.retrieve_citations = True
     graph.configuration["query_image_to_llm"] = False
     state.context = [MagicMock(page_content=""), MagicMock(page_content="")]
     state.use_rag = True

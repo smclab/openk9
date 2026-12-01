@@ -106,16 +106,20 @@ MEDIA_ONLY_QUERY_INSTRUCTION = (
 CITATIONS_DELIMITER = "<<<CITATIONS>>>"
 MAX_CITATION_QUOTES = 2
 
-# Attribution comes in two layers, gated differently.
+# Attribution comes in two layers, both asked for only when the tenant turns
+# retrieve_citations on. With the flag off the context is not numbered, the
+# answer carries no marker, no SOURCES event is sent and every retrieved
+# source goes out as a DOCUMENT: a client that does not render the markers
+# would show them as text.
 #
-# The markers are ALWAYS asked for: the model numbers its sources and writes
-# [2] at the end of each sentence taken from source 2, which is what lets the
-# answer carry only the documents it actually used and say which part came
-# from where. The marker is NOT suppressed - it travels to the client as
-# answer text, and a CITATION event carries the ordinal -> document mapping a
-# client needs to render it as a footnote. Nothing to suppress means no
-# streaming filter, and a marker a client cannot resolve degrades into a
-# readable [2] rather than into text eaten by the suppression logic.
+# The markers: the model numbers its sources and writes [2] at the end of
+# each sentence taken from source 2, which is what lets the answer carry only
+# the documents it actually used and say which part came from where. The
+# marker is NOT suppressed - it travels to the client as answer text, and a
+# CITATION event carries the ordinal -> document mapping a client needs to
+# render it as a footnote. Nothing to suppress means no streaming filter, and
+# a marker a client cannot resolve degrades into a readable [2] rather than
+# into text eaten by the suppression logic.
 CITATION_MARKER = re.compile(r"\[(\d{1,3})\]")
 CITATION_MARKERS_INSTRUCTION = (
     "Each source in the context is numbered. Every time a sentence of your "
@@ -127,17 +131,7 @@ CITATION_MARKERS_INSTRUCTION = (
     "rather than took from a source."
 )
 
-# Said only when no quotes are asked for. Without it nothing stops the model
-# from appending a list of sources of its own invention, and with no tail
-# expected there is no streaming filter to hold it back: it would reach the
-# reader as answer text.
-CITATION_MARKERS_ONLY_INSTRUCTION = (
-    " Write no list of sources at the end and nothing after the answer: "
-    "these markers are the only citation you must produce."
-)
-
-# The quotes are asked for only when the tenant turns retrieve_citations on.
-# They answer a different question from the markers: the marker says where a
+# The quotes, asked for together with the markers. They answer a different question from the markers: the marker says where a
 # sentence came from, the quote says the sentence is really in there, and
 # only the quote refuses prose the source does not state. They cost a tail,
 # and with it the streaming filter.
@@ -2134,7 +2128,7 @@ class RagGraph:
         ordinals = {}
         source_text = {}
 
-        if state.use_rag and context:
+        if state.use_rag and context and self.retrieve_citations:
             # One ordinal per source, not per chunk: two chunks of the same
             # document share a number, so the model cannot cite the same
             # source twice under different names.
@@ -2241,20 +2235,21 @@ class RagGraph:
         else:
             llm_response = response.content
 
-        if state.use_rag and context:
+        if state.use_rag and context and self.retrieve_citations:
             # The markers stay in llm_response: they are part of the answer
-            # the client renders. Only the quotes tail, asked for when the
-            # tenant wants citations, is cut off before the answer is stored.
-            quotes_tail = ""
-            if self.retrieve_citations:
-                llm_response, _, quotes_tail = llm_response.partition(
-                    CITATIONS_DELIMITER
-                )
-                llm_response = llm_response.rstrip()
+            # the client renders. Only the quotes tail is cut off before the
+            # answer is stored.
+            llm_response, _, quotes_tail = llm_response.partition(CITATIONS_DELIMITER)
+            llm_response = llm_response.rstrip()
 
             state.citations, state.citation_ordinals = self._parse_citations(
                 llm_response, ordinals, quotes_tail, source_text
             )
+        elif not self.retrieve_citations:
+            # Cleared, not just left unset: the checkpoint keeps the values of
+            # the previous turn, and those would still filter the sources of
+            # this one if the flag was on when the chat started.
+            state.citations, state.citation_ordinals = None, None
 
         state.response = llm_response
 
@@ -2332,16 +2327,15 @@ class RagGraph:
 
             context_text = "\n\n".join(_label(doc) for doc in context)
 
-            citations_instruction = CITATION_MARKERS_INSTRUCTION + (
-                CITATION_QUOTES_INSTRUCTION
-                if self.retrieve_citations
-                else CITATION_MARKERS_ONLY_INSTRUCTION
-            )
-            logger.debug(
-                f"[citations] {len(context)} chunks numbered over "
-                f"{len(ordinals)} sources"
-                + (", quotes requested" if self.retrieve_citations else "")
-            )
+            citations_instruction = ""
+            if self.retrieve_citations:
+                citations_instruction = (
+                    CITATION_MARKERS_INSTRUCTION + CITATION_QUOTES_INSTRUCTION
+                )
+                logger.debug(
+                    f"[citations] {len(context)} chunks numbered over "
+                    f"{len(ordinals)} sources, quotes requested"
+                )
 
             rag_prompt = ChatPromptTemplate.from_template(
                 prompt
@@ -2774,7 +2768,10 @@ class RagGraph:
 
         This lists every RETRIEVED source. The DOCUMENT events that follow
         list the ones actually used: the client renders links from this, then
-        prunes its bibliography with those."""
+        prunes its bibliography with those. Nothing is sent with
+        retrieve_citations off: the answer has no marker to link."""
+        if not self.retrieve_citations:
+            return
         state = self.graph.get_state(self.config)
         context = (state.values or {}).get("context") or []
 
