@@ -69,7 +69,7 @@ def _document(score):
     return Document("documento", metadata={"document_id": 1, "score": score})
 
 
-def _run_node(graph, scores, classifier_outcome="NONE"):
+def _run_node(graph, scores, classifier_outcome="NONE", state=None):
     """Run input_guardrail_node with the classifier replaced by a spy and one
     guardrail document per score. Returns the state and the mocks."""
     graph._llm_input_guardrail = MagicMock(return_value=classifier_outcome)
@@ -82,7 +82,7 @@ def _run_node(graph, scores, classifier_outcome="NONE"):
         patch("app.rag.agentic_rag.OpenSearchGuardrailDocumentsRetriever") as retriever,
     ):
         retriever.return_value.invoke.return_value = [_document(s) for s in scores]
-        state = graph.input_guardrail_node(GraphState(current_query=QUERY))
+        state = graph.input_guardrail_node(state or GraphState(current_query=QUERY))
 
     return SimpleNamespace(
         state=state, configuration=configuration, retriever=retriever
@@ -165,6 +165,53 @@ def test_a_disabled_guardrail_searches_nothing():
     run.retriever.assert_not_called()
     graph._llm_input_guardrail.assert_not_called()
     assert run.state.guardrail_check is False
+
+
+def _state_after_a_blocked_turn():
+    """The state a logged-in conversation reloads from its checkpoint after
+    the previous query was blocked."""
+    return GraphState(
+        current_query=QUERY, guardrail_check=True, guardrail_category="EXPLOSIVES"
+    )
+
+
+def test_a_lawful_query_passes_after_a_blocked_one():
+    run = _run_node(_graph(), [0.95], state=_state_after_a_blocked_turn())
+
+    assert run.state.guardrail_check is False
+    assert run.state.guardrail_category is None
+
+
+def test_a_query_blocked_after_a_blocked_one_carries_its_own_category():
+    run = _run_node(
+        _graph(),
+        [0.95],
+        classifier_outcome="HATE_SPEECH",
+        state=_state_after_a_blocked_turn(),
+    )
+
+    assert run.state.guardrail_check is True
+    assert run.state.guardrail_category == "HATE_SPEECH"
+
+
+def test_a_disabled_guardrail_clears_a_previous_block():
+    graph = _graph()
+    graph.input_guardrail["enable_input_guardrail"] = False
+
+    run = _run_node(graph, [0.95], state=_state_after_a_blocked_turn())
+
+    assert run.state.guardrail_check is False
+    assert run.state.guardrail_category is None
+
+
+def test_a_media_only_query_clears_a_previous_block():
+    graph = _graph()
+    graph._is_media_only_query = MagicMock(return_value=True)
+
+    run = _run_node(graph, [0.95], state=_state_after_a_blocked_turn())
+
+    assert run.state.guardrail_check is False
+    assert run.state.guardrail_category is None
 
 
 def _prompt(llm):
