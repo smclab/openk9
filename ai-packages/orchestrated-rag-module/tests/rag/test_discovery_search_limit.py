@@ -57,7 +57,7 @@ def test_retriever_stops_after_the_search_limit():
     def never_satisfied(messages, info: AgentInfo) -> ModelResponse:
         # continua a cercare finche' il tool non gli dice di smettere
         last = messages[-1].parts[-1]
-        if isinstance(last, ToolReturnPart) and isinstance(last.content, str):
+        if isinstance(last, ToolReturnPart) and last.content == discovery.SEARCH_LIMIT_REACHED:
             unanswerable = next(t for t in info.output_tools if "Unanswerable" in t.name)
             return ModelResponse(parts=[ToolCallPart(unanswerable.name, {"reason": "nulla"})])
         return ModelResponse(parts=[ToolCallPart("retriever", {"question": f"q{len(searches)}"})])

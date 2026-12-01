@@ -17,7 +17,7 @@
 
 """Una selezione senza documenti validi e' un esito "unanswerable", non un "ok" vuoto.
 
-Il post-processing scarta gli id che non stanno tra i candidati. Se il modello ne sceglie solo di
+Il post-processing scarta i numeri che non sono candidati. Se il modello ne sceglie solo di
 inventati, o nessuno, all'orchestratore arrivava ``status="ok"`` con zero documenti: un successo
 da cui comporre la risposta, senza fonti, invece del segnale che quella sotto-domanda non ha
 risposta nei documenti.
@@ -40,7 +40,7 @@ from app.rag.agentic.contracts import (
 from app.rag.agentic.deps import AgenticDeps
 
 
-def _run(selected_ids):
+def _run(selected):
     deps = AgenticDeps(
         rag_configuration={},
         llm_configuration={},
@@ -55,7 +55,7 @@ def _run(selected_ids):
         if isinstance(messages[-1].parts[-1], ToolReturnPart):
             selection = next(t for t in info.output_tools if "Selection" in t.name)
             return ModelResponse(
-                parts=[ToolCallPart(selection.name, {"document_ids": selected_ids})]
+                parts=[ToolCallPart(selection.name, {"candidates": selected})]
             )
         return ModelResponse(parts=[ToolCallPart("retriever", {"question": "q"})])
 
@@ -67,16 +67,16 @@ def _run(selected_ids):
     return outcome, deps
 
 
-@pytest.mark.parametrize("selected_ids", [[], ["inventato"]], ids=["none", "invented_only"])
-def test_selection_without_valid_documents_is_unanswerable(selected_ids):
-    outcome, deps = _run(selected_ids)
+@pytest.mark.parametrize("selected", [[], [9]], ids=["none", "invented_only"])
+def test_selection_without_valid_documents_is_unanswerable(selected):
+    outcome, deps = _run(selected)
 
     assert isinstance(outcome, DiscoveryUnanswerable)
     assert deps.delivered_ids == []
 
 
 def test_selection_with_a_valid_document_is_kept():
-    outcome, deps = _run(["inventato", "d1"])
+    outcome, deps = _run([9, 1])
 
     assert isinstance(outcome, DiscoveryResult)
     assert [doc.document_id for doc in outcome.documents] == ["d1"]
@@ -86,14 +86,14 @@ def test_selection_with_a_valid_document_is_kept():
 # --------------------------------------------------------------------------- #
 # Budget di contesto del turno: somma dei documenti consegnati all'orchestratore #
 # --------------------------------------------------------------------------- #
-def _deliver(deps, documents, selected_ids):
+def _deliver(deps, documents, selected):
     deps.retrieve_fn = lambda **_: documents
 
     def select(messages, info: AgentInfo) -> ModelResponse:
         if isinstance(messages[-1].parts[-1], ToolReturnPart):
             selection = next(t for t in info.output_tools if "Selection" in t.name)
             return ModelResponse(
-                parts=[ToolCallPart(selection.name, {"document_ids": selected_ids})]
+                parts=[ToolCallPart(selection.name, {"candidates": selected})]
             )
         return ModelResponse(parts=[ToolCallPart("retriever", {"question": "q"})])
 
@@ -119,7 +119,7 @@ def test_documents_past_the_turn_budget_are_not_delivered():
     deps = _budget_deps(context_window=100)  # budget: 85 token = 297.5 caratteri
     documents = [{"document_id": f"d{i}", "content": "x" * 140} for i in range(3)]
 
-    outcome = _deliver(deps, documents, ["d0", "d1", "d2"])
+    outcome = _deliver(deps, documents, [1, 2, 3])
 
     assert [doc.document_id for doc in outcome.documents] == ["d0", "d1"]
     assert deps.delivered_ids == ["d0", "d1"]
@@ -127,9 +127,9 @@ def test_documents_past_the_turn_budget_are_not_delivered():
 
 def test_the_budget_spans_every_delegation_of_the_turn():
     deps = _budget_deps(context_window=100)
-    _deliver(deps, [{"document_id": "d0", "content": "x" * 280}], ["d0"])
+    _deliver(deps, [{"document_id": "d0", "content": "x" * 280}], [1])
 
-    outcome = _deliver(deps, [{"document_id": "d1", "content": "y" * 140}], ["d1"])
+    outcome = _deliver(deps, [{"document_id": "d1", "content": "y" * 140}], [1])
 
     assert isinstance(outcome, DiscoveryUnanswerable)
     assert deps.delivered_ids == ["d0"]
@@ -139,6 +139,6 @@ def test_without_a_context_window_nothing_is_cut():
     deps = _budget_deps(context_window=0)
     documents = [{"document_id": f"d{i}", "content": "x" * 10_000} for i in range(3)]
 
-    outcome = _deliver(deps, documents, ["d0", "d1", "d2"])
+    outcome = _deliver(deps, documents, [1, 2, 3])
 
     assert len(outcome.documents) == 3

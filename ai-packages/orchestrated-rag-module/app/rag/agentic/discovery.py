@@ -20,11 +20,13 @@ Discovery Agent (sub-agent invocato come tool dall'orchestratore) + post-process
 
 Due livelli (design §4.1):
 
-1. **LLM** (``pydantic_ai.Agent``): chiama il tool ``retriever`` e poi emette SOLO gli id
+1. **LLM** (``pydantic_ai.Agent``): chiama il tool ``retriever``, che gli mostra i candidati come
+   testo, un blocco per candidato con un numero locale, e poi emette SOLO i numeri scelti
    (``DiscoverySelection``) oppure dichiara ``DiscoveryUnanswerable``. Niente contenuto → niente
-   allucinazione di testo.
-2. **Post-processing (non-LLM)**: valida ogni ``document_id`` (deve stare tra i candidati del
-   retriever), assembla il contenuto raggruppando i chunk, costruisce ``DiscoveryResult``.
+   allucinazione di testo; niente id da copiare.
+2. **Post-processing (non-LLM)**: traduce ogni numero nell'id del candidato (un numero che non e'
+   un candidato si scarta), assembla il contenuto raggruppando i chunk, costruisce
+   ``DiscoveryResult``.
 
 Il retrieval usa ``deps.retrieve_fn`` (iniettabile) → validabile offline con uno stub.
 :func:`run_parallel_discovery` esegue piu' Discovery in parallelo per ``discover_many``.
@@ -38,6 +40,7 @@ from pydantic_ai import Agent, RunContext
 
 from app.rag.agentic import retrieval
 from app.rag.agentic.contracts import (
+    Candidate,
     DiscoveredDocument,
     DiscoveryResult,
     DiscoverySelection,
@@ -56,14 +59,17 @@ Your job: find which documents can answer the sub-question you are given.
 
 Procedure:
 1. Call the `retriever` tool with a focused query (and domains, only if clearly relevant).
-2. Look at the returned candidates: each has a `document_id` and a content preview.
-3. Return the `document_id` values of the candidates that contain information needed to answer
-   the sub-question (DiscoverySelection). For a question that asks for a list, select every
+2. Look at the returned candidates: each starts with its number, like Candidate [3], then its
+   title and domain when known, then a content preview. A candidate found again by another search
+   keeps its number.
+3. Return the numbers of the candidates that contain information needed to answer the
+   sub-question (DiscoverySelection). For a question that asks for a list, select every
    candidate that matches. Leave out candidates that are only similar: same kind of document,
-   different subject. Do NOT invent ids: choose strictly among the candidates.
+   different subject. Do NOT invent numbers: choose strictly among the candidates.
 4. If none of the candidates can answer, return DiscoveryUnanswerable with a short reason.
 
-Never write the final answer text: your output is only the selection of ids (or unanswerable)."""
+Never write the final answer text: your output is only the selection of numbers (or
+unanswerable)."""
 
 
 #: Ricerche per Discovery. Senza tetto un Discovery che non trova la risposta continua a
@@ -93,11 +99,20 @@ class _CandidateStore:
     searches: int = 0
     #: chunk di ogni documento (id -> chiavi :func:`chunk_key`), da segnare come consegnati
     chunk_keys: dict = field(default_factory=dict)
+    #: numero locale di ogni candidato (id -> n), nell'ordine in cui il Discovery lo vede per la
+    #: prima volta: un candidato ritrovato da un'altra ricerca tiene il suo
+    numbers: dict = field(default_factory=dict)
 
     def add_many(self, records: list[dict]) -> None:
         for rec in records:
             merge_record(self.by_id, rec)
             self.chunk_keys.setdefault(rec.get("document_id"), set()).add(chunk_key(rec))
+
+    def number_of(self, doc_id: str) -> int:
+        return self.numbers.setdefault(doc_id, len(self.numbers) + 1)
+
+    def id_of(self, number: int) -> Optional[str]:
+        return next((doc_id for doc_id, n in self.numbers.items() if n == number), None)
 
 
 def chunk_key(rec: dict) -> tuple:
@@ -125,7 +140,8 @@ def merge_record(by_id: dict, rec: dict) -> None:
 
 
 def content_preview(rec: dict) -> str:
-    """Anteprima di un candidato per il Discovery: il titolo, poi il chunk trovato dalla ricerca.
+    """Anteprima di un candidato per il Discovery: il chunk trovato dalla ricerca. Il titolo sta
+    nell'intestazione del blocco del candidato (``Candidate.render``).
 
     Con la finestra di chunk il contenuto parte dai chunk precedenti: l'anteprima usa i chunk
     trovati (``found_chunks``), e con piu' chunk trovati mostra l'inizio di ciascuno, nei
@@ -134,9 +150,7 @@ def content_preview(rec: dict) -> str:
     """
     chunks = rec.get("found_chunks") or [rec.get("content") or ""]
     size = PREVIEW_CHARS // len(chunks)
-    text = "\n".join(chunk[:size] for chunk in chunks)
-    title = rec.get("title")
-    return f"{title}\n{text}" if title else text
+    return "\n".join(chunk[:size] for chunk in chunks)
 
 
 def resolve_filter_domains(
@@ -201,8 +215,9 @@ def _build_discovery_agent(model, store: _CandidateStore, deps: AgenticDeps) -> 
     )
 
     @agent.tool
-    async def retriever(ctx: RunContext[AgenticDeps], request: RetrieveRequest) -> list[dict] | str:
-        """Recupera documenti candidati da OpenSearch. Ritorna [{document_id, content_preview}]."""
+    async def retriever(ctx: RunContext[AgenticDeps], request: RetrieveRequest) -> str:
+        """Recupera documenti candidati da OpenSearch. Ritorna un blocco di testo per candidato,
+        con il suo numero, il titolo, il dominio e l'anteprima."""
         # Il tool e' async perche' ``emit_status`` giri nel loop: da un thread la fase entrava
         # nella coda degli eventi senza svegliare il loop, e usciva a ricerca finita. La ricerca,
         # sincrona, va in un thread; ``store`` ed ``emitted_phases`` si toccano solo nel loop.
@@ -272,27 +287,32 @@ def _build_discovery_agent(model, store: _CandidateStore, deps: AgenticDeps) -> 
         records = [rec for rec in records if chunk_key(rec) not in ctx.deps.delivered_chunks]
         store.add_many(records)
 
-        # espone all'LLM SOLO id + anteprima (niente score: confonde il modello, design §4)
-        return [
-            {
-                "document_id": rec.get("document_id"),
-                "content_preview": content_preview(rec),
-                "title": rec.get("title"),
-                "domain": rec.get("domain"),
-            }
+        # espone all'LLM SOLO numero + anteprima, come testo (niente score: confonde il modello,
+        # design §4; niente id: il modello li copiava)
+        candidates = [
+            Candidate(
+                number=store.number_of(rec["document_id"]),
+                document_id=rec["document_id"],
+                title=rec.get("title"),
+                domain=rec.get("domain"),
+                preview=content_preview(rec),
+            )
             for rec in records
+            if rec.get("document_id") is not None
         ]
+        return "\n\n".join(c.render() for c in candidates) or "No candidates found."
 
     return agent
 
 
 def _post_process(selection: DiscoverySelection, store: _CandidateStore) -> DiscoveryResult:
-    """Valida gli id scelti (devono essere tra i candidati) e assembla ``DiscoveryResult``."""
+    """Traduce i numeri scelti negli id dei candidati e assembla ``DiscoveryResult``."""
     documents: list[DiscoveredDocument] = []
-    for doc_id in selection.document_ids:
+    for number in dict.fromkeys(selection.candidates):
+        doc_id = store.id_of(number)
         candidate = store.by_id.get(doc_id)
         if candidate is None:
-            # id inventato / non tra i risultati → scartato (design §4.1)
+            # numero inventato / non tra i candidati → scartato (design §4.1)
             continue
         documents.append(
             DiscoveredDocument(
@@ -370,7 +390,9 @@ async def run_discovery(
     if not selected.documents:
         # nessun id valido (o nessuno scelto): per l'orchestratore e' "non rispondibile", non un
         # successo vuoto da cui comporre una risposta senza fonti
-        logger.debug(f"[discovery] esito=UNANSWERABLE nessun id valido tra {output.document_ids}")
+        logger.debug(
+            f"[discovery] esito=UNANSWERABLE nessun candidato valido tra {output.candidates}"
+        )
         return DiscoveryUnanswerable(reason="no relevant document among the search results")
     selected.documents = _within_turn_budget(selected.documents, deps)
     if not selected.documents:
@@ -381,7 +403,7 @@ async def run_discovery(
             deps.delivered_ids.append(doc.document_id)
         deps.delivered_chunks.update(store.chunk_keys.get(doc.document_id, ()))
     logger.debug(
-        f"[discovery] esito=SELECTION scelti={len(output.document_ids)} "
+        f"[discovery] esito=SELECTION scelti={len(output.candidates)} "
         f"validati={len(selected.documents)} docs="
         + " | ".join(
             f"id={doc.document_id} title={doc.title!r} domain={doc.domain}"

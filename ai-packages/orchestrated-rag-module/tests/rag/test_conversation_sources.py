@@ -30,6 +30,7 @@ retrieval and a fake OpenSearch for the saved chat.
 import asyncio
 import json
 import logging
+import re
 
 from pydantic_ai.messages import ModelResponse, ToolCallPart
 from pydantic_ai.models.function import AgentInfo, DeltaToolCall, FunctionModel
@@ -68,8 +69,8 @@ def discovery_model() -> FunctionModel:
         last = messages[-1].parts[-1]
         if last.part_kind == "tool-return":
             selection = next(t for t in info.output_tools if "Selection" in t.name)
-            ids = [candidate["document_id"] for candidate in last.content]
-            return ModelResponse(parts=[ToolCallPart(selection.name, {"document_ids": ids})])
+            chosen = [int(n) for n in re.findall(r"^Candidate \[(\d+)\]", last.content, re.M)]
+            return ModelResponse(parts=[ToolCallPart(selection.name, {"candidates": chosen})])
         return ModelResponse(parts=[ToolCallPart("retriever", {"question": "domanda"})])
 
     return FunctionModel(model)
@@ -148,6 +149,11 @@ def run_turn(deps, store, sequence, *, user_id="user-1", chat_id="chat-1"):
     return asyncio.run(collect())
 
 
+def numbers(result: str) -> list:
+    """The source numbers of a ``discover`` result, as the model reads them."""
+    return [int(n) for n in re.findall(r"^Source \[(\d+)\]", result, re.M)]
+
+
 def saved_values(client) -> dict:
     """The ``channel_values`` of the latest turn saved in the fake OpenSearch."""
     latest = max(client.documents, key=lambda document: int(document["metadata"]["step"]))
@@ -176,7 +182,7 @@ def test_a_document_keeps_its_number_for_the_whole_conversation(monkeypatch):
     """Scenario: un documento tiene il suo numero per tutta la conversazione."""
     client, _, seen = two_turn_chat(monkeypatch)
 
-    assert [d["source"] for d in seen[0]["documents"]] == [3]
+    assert numbers(seen[0]) == [3]
     assert saved_values(client)["citation_ordinals"] == {"1": "manuale", "3": "regolamento"}
 
 
@@ -215,7 +221,7 @@ def test_a_document_found_again_keeps_its_old_number(monkeypatch):
     seen = []
     run_turn(deps_for(["contratto"], "Preavviso [2].", seen=seen), store, 2)
 
-    assert [d["source"] for d in seen[0]["documents"]] == [2]
+    assert numbers(seen[0]) == [2]
     assert saved_values(client)["citation_ordinals"] == {"2": "contratto"}
 
 
@@ -337,7 +343,7 @@ def test_a_chat_saved_without_the_list_rebuilds_it_from_its_history(monkeypatch)
     seen = []
     run_turn(deps_for(["manuale"], "Ferie [1].", seen=seen), store, 3)
 
-    assert [d["source"] for d in seen[0]["documents"]] == [1]
+    assert numbers(seen[0]) == [1]
     assert [s["ordinal"] for s in saved_values(client)["sources"]] == [1, 2, 3]
 
 
@@ -362,9 +368,9 @@ def test_an_anonymous_history_with_document_ids_keeps_the_numbers():
         chat_id=None,
     )
 
-    assert [(d["title"], d["source"]) for d in seen[0]["documents"]] == [
-        ("Contratto", 2),
-        ("Regolamento formazione", 3),
+    assert re.findall(r"^Source .*$", seen[0], re.M) == [
+        "Source [2] — Contratto",
+        "Source [3] — Regolamento formazione",
     ]
     assert [e["chunk"].get("ordinal") for e in events if e["type"] == "DOCUMENT"] == [2, 3]
 
@@ -388,7 +394,7 @@ def test_an_anonymous_history_without_document_ids_keeps_the_numbers_taken():
         chat_id=None,
     )
 
-    assert [d["source"] for d in seen[0]["documents"]] == [3]
+    assert numbers(seen[0]) == [3]
 
 
 # --------------------------------------------------------------------------- #
@@ -542,10 +548,8 @@ def test_the_model_sees_source_numbers_not_document_ids(monkeypatch):
 
     run_turn(deps_for(THREE_SOURCES, "Ferie [1].", seen=seen), store, 1)
 
-    assert [sorted(d) for d in seen[0]["documents"]] == [
-        ["content", "domain", "source", "title"]
-    ] * 3
-    assert not any(document_id in json.dumps(seen) for document_id in THREE_SOURCES)
+    assert numbers(seen[0]) == [1, 2, 3]
+    assert not any(document_id in seen[0] for document_id in THREE_SOURCES)
 
 
 def test_used_document_ids_left_the_output_and_the_prompt():
@@ -705,7 +709,7 @@ def test_a_follow_up_does_not_read_again_the_documents_of_the_earlier_turns(monk
     history = json.dumps(past_tool_returns(requests[0]))
     assert len(past_tool_returns(requests[0])) == 4
     assert not any(document["content"] in history for document in DOCUMENTS.values())
-    assert past_tool_returns(requests[0])[1]["documents"] == [{"source": 2, "title": "Contratto"}]
+    assert past_tool_returns(requests[0])[1].splitlines()[0] == "Source [2] — Contratto"
     assert "Risposta 1 [1]." in json.dumps([m.parts for m in requests[0]], default=str)
 
 
@@ -728,3 +732,17 @@ def test_the_text_left_out_of_the_history_stays_in_the_source_list(monkeypatch):
     assert DOCUMENTS["manuale"]["content"] not in saved_messages_text(client)
     assert saved_values(client)["sources"][0]["text"] == DOCUMENTS["manuale"]["content"]
     assert "call `discover` again" in saved_messages_text(client)
+
+
+def test_the_results_of_a_chat_saved_before_are_compressed_too():
+    """A chat saved before #2792 has the results as dictionaries: the next save compresses them
+    the same way."""
+    from app.rag.agentic import persistence
+
+    compressed = persistence._compressed(_old_discover_return("manuale", "contratto"))
+
+    assert compressed["documents"] == [
+        {"source": 1, "title": "Manuale ferie"},
+        {"source": 2, "title": "Contratto"},
+    ]
+    assert compressed["note"] == persistence.TEXT_LEFT_OUT

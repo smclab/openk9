@@ -124,15 +124,15 @@ def test_in_a_fan_out_the_order_of_the_sub_questions_decides(monkeypatch):
 
     asyncio.run(orchestrator.run_orchestrator(question="confronta", deps=deps, model=model))
 
-    numbers = [
-        [(d["content"], d["source"]) for d in subtask["documents"]]
-        for subtask in returned[0]["subtasks"]
-    ]
-    assert numbers == [[("a", 1), ("faq", 2)], [("b", 3), ("faq", 2)]]
+    assert returned[0] == (
+        "Sub-question: bando A\nSource [1]\na\n\nSource [2]\nfaq\n\n"
+        "Sub-question: bando B\nSource [3]\nb\n\nSource [2]\nfaq"
+    )
 
 
 def test_with_the_flag_off_the_documents_keep_their_number_and_hide_their_id(monkeypatch):
     """The model names its sources by number in ``used_sources`` also with the flag off."""
+
     async def fake_discovery(*, request, deps, **_):
         return DiscoveryResult(documents=[DiscoveredDocument(document_id="a", content="a")])
 
@@ -142,9 +142,7 @@ def test_with_the_flag_off_the_documents_keep_their_number_and_hide_their_id(mon
 
     asyncio.run(orchestrator.run_orchestrator(question="bando", deps=deps, model=model))
 
-    delivered = returned[0]["subtasks"][0]["documents"]
-    assert [d["source"] for d in delivered] == [1]
-    assert "document_id" not in delivered[0]
+    assert returned[0] == "Sub-question: bando A\nSource [1]\na"
     assert [s["document_id"] for s in citations.sources(deps)] == ["a"]
 
 

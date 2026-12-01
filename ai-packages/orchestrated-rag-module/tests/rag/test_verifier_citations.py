@@ -28,6 +28,7 @@ The turns run in process: the real orchestrator and Discovery with a scripted mo
 """
 
 import asyncio
+import re
 
 from pydantic_ai.messages import ModelResponse, ToolCallPart
 from pydantic_ai.models.function import AgentInfo, FunctionModel
@@ -179,8 +180,8 @@ def _turn(found, answers, verdicts, *, status="ok"):
         last = messages[-1].parts[-1]
         if last.part_kind == "tool-return":
             selection = next(t for t in info.output_tools if "Selection" in t.name)
-            ids = [candidate["document_id"] for candidate in last.content]
-            return ModelResponse(parts=[ToolCallPart(selection.name, {"document_ids": ids})])
+            chosen = [int(n) for n in re.findall(r"^Candidate \[(\d+)\]", last.content, re.M)]
+            return ModelResponse(parts=[ToolCallPart(selection.name, {"candidates": chosen})])
         return ModelResponse(parts=[ToolCallPart("retriever", {"question": "q"})])
 
     deps = _deps(enable_verifier=True, max_iterations=1)

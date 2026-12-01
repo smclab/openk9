@@ -50,7 +50,8 @@ def _hit(number, chunk_text, previous=None, title="Manuale ferie"):
 
 
 def _previews(hits, chunk_window=2):
-    """I candidati che il tool retriever mostra al Discovery, con il retrieval vero su questi hit."""
+    """Il testo dei candidati che il tool retriever mostra al Discovery, con il retrieval vero su
+    questi hit: un blocco per candidato (#2792)."""
     deps = AgenticDeps(
         rag_configuration={"chunk_window": chunk_window, "metadata": {"web": {"title": "title"}}},
         llm_configuration={"context_window": 100000},
@@ -59,16 +60,14 @@ def _previews(hits, chunk_window=2):
         grpc_host_embedding="em:9000",
         tenant_id="t1",
     )
-    returned = []
+    returned = []  # the text of every retriever result
 
     def select_after_search(messages, info: AgentInfo) -> ModelResponse:
         last = messages[-1].parts[-1]
         if isinstance(last, ToolReturnPart):
-            returned.extend(last.content)
+            returned.append(last.content)
             selection = next(t for t in info.output_tools if "Selection" in t.name)
-            return ModelResponse(
-                parts=[ToolCallPart(selection.name, {"document_ids": ["manuale-ferie"]})]
-            )
+            return ModelResponse(parts=[ToolCallPart(selection.name, {"candidates": [1]})])
         return ModelResponse(parts=[ToolCallPart("retriever", {"question": "giorni di ferie"})])
 
     with (
@@ -93,9 +92,8 @@ def test_con_la_finestra_di_chunk_il_discovery_vede_il_punto_trovato():
     previews = _previews([_hit(7, chunk_7, previous=[PREVIOUS, PREVIOUS])])
 
     # Allora l'anteprima del Manuale mostra il titolo e il testo del chunk 7
-    assert len(previews) == 1
-    preview = previews[0]["content_preview"]
-    assert preview.startswith("Manuale ferie")
+    [preview] = previews
+    assert preview.startswith("Candidate [1] — Manuale ferie")
     assert chunk_7 in preview
     assert PREVIOUS not in preview
 
@@ -106,8 +104,8 @@ def test_con_piu_chunk_trovati_l_anteprima_mostra_l_inizio_di_ciascuno():
     # i due chunk stanno nella stessa finestra: un solo candidato
     previews = _previews([_hit(7, chunk_7), _hit(9, chunk_9)])
 
-    assert len(previews) == 1
-    preview = previews[0]["content_preview"]
+    [preview] = previews
+    assert preview.count("Candidate [") == 1
     assert "Spettano 26 giorni di ferie all'anno." in preview
     assert "Le ferie non godute scadono dopo 18 mesi." in preview
 
@@ -115,4 +113,4 @@ def test_con_piu_chunk_trovati_l_anteprima_mostra_l_inizio_di_ciascuno():
 def test_senza_finestra_l_anteprima_e_il_chunk_preceduto_dal_titolo():
     previews = _previews([_hit(7, "Spettano 26 giorni di ferie all'anno.")], chunk_window=0)
 
-    assert previews[0]["content_preview"] == "Manuale ferie\nSpettano 26 giorni di ferie all'anno."
+    assert previews == ["Candidate [1] — Manuale ferie (hr)\nSpettano 26 giorni di ferie all'anno."]

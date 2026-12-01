@@ -73,15 +73,35 @@ class DiscoveryUnanswerable(BaseModel):
 
 
 class DiscoverySelection(BaseModel):
-    """L'LLM del Discovery seleziona gli id pertinenti tra i risultati del retriever."""
+    """L'LLM del Discovery seleziona i candidati pertinenti, per numero, tra i risultati del
+    retriever: il codice traduce i numeri negli id."""
 
-    document_ids: list[str] = Field(
-        ..., description="document_id scelti tra i risultati del retriever"
+    candidates: list[int] = Field(
+        ..., description="The numbers of the chosen candidates, as the retriever shows them"
     )
 
 
 #: output_type del Discovery Agent (union tipata)
 DiscoveryLLMOutput = Union[DiscoveryUnanswerable, DiscoverySelection]
+
+
+def _heading(label: str, title: Optional[str], domain: Optional[str]) -> str:
+    """«Label — Titolo (dominio)», con titolo e dominio solo se ci sono."""
+    return label + (f" — {title}" if title else "") + (f" ({domain})" if domain else "")
+
+
+class Candidate(BaseModel):
+    """Un candidato del retriever come lo legge il Discovery: un blocco di testo con il suo numero
+    locale, il titolo, il dominio e l'anteprima. L'id resta nel codice."""
+
+    number: int
+    document_id: str
+    title: Optional[str] = None
+    domain: Optional[str] = None
+    preview: str = ""
+
+    def render(self) -> str:
+        return f"{_heading(f'Candidate [{self.number}]', self.title, self.domain)}\n{self.preview}"
 
 
 # ── Post-processing del Discovery: id → contenuto (chunk raggruppati per document_id) ──
@@ -101,6 +121,21 @@ class DiscoveredDocument(BaseModel):
         None, description="opzionale: dipende dal dynamic_metadata del tenant"
     )
     domain: Optional[str] = None
+
+
+class DeliveredSource(BaseModel):
+    """Un documento consegnato come lo legge l'orchestratore: un blocco di testo con il numero di
+    fonte, quello dei marcatori, il titolo, il dominio e il testo con gli a capo veri. L'id resta
+    nel codice."""
+
+    source: int
+    document_id: str
+    content: str
+    title: Optional[str] = None
+    domain: Optional[str] = None
+
+    def render(self) -> str:
+        return f"{_heading(f'Source [{self.source}]', self.title, self.domain)}\n{self.content}"
 
 
 class DiscoveryResult(BaseModel):

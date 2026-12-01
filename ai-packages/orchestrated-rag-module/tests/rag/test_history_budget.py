@@ -24,6 +24,7 @@ al modello una richiesta oltre la sua finestra.
 
 import asyncio
 import json
+import re
 
 from pydantic_ai.messages import (
     ModelRequest,
@@ -49,8 +50,8 @@ def _deps(documents: list[dict]) -> AgenticDeps:
     def select_all(messages, info: AgentInfo) -> ModelResponse:
         if messages[-1].parts[-1].part_kind == "tool-return":
             selection = next(t for t in info.output_tools if "Selection" in t.name)
-            ids = [d["document_id"] for d in documents]
-            selected = DiscoverySelection(document_ids=ids).model_dump()
+            numbers = list(range(1, len(documents) + 1))
+            selected = DiscoverySelection(candidates=numbers).model_dump()
             return ModelResponse(parts=[ToolCallPart(selection.name, selected)])
         return ModelResponse(parts=[ToolCallPart("retriever", {"question": "cerca"})])
 
@@ -109,11 +110,16 @@ def _turn(question: str, documents: list[dict], history=None, answer: str = "ris
     return requests, outcomes, saved
 
 
+def _delivered(outcome: str) -> int:
+    """Documenti consegnati nel risultato di ``discover``: un blocco «Source [n]» ciascuno."""
+    return len(re.findall(r"^Source \[\d+\]", outcome, re.MULTILINE))
+
+
 def _first_turn():
     first = [{"document_id": "doc-1", "content": "a" * _chars(20_000)}]
     # la history salvata tiene dei documenti solo numero e titolo: la riempie una risposta lunga
     _, outcomes, history = _turn("Quali sono le ferie?", first, answer="a" * _chars(20_000))
-    assert len(outcomes[0]["documents"]) == 1  # 20.000 token stanno nel primo turno
+    assert _delivered(outcomes[0]) == 1  # 20.000 token stanno nel primo turno
     return history
 
 
@@ -124,8 +130,7 @@ def test_a_follow_up_does_not_exceed_the_model_window():
     requests, outcomes, _ = _turn("E i permessi?", second, history)
 
     assert all(_request_tokens(r) <= CONTEXT_WINDOW for r in requests)
-    assert outcomes[0]["status"] == "unanswerable"
-    assert outcomes[0]["reason"] == "context budget of this turn exhausted"
+    assert outcomes[0] == "unanswerable: context budget of this turn exhausted"
 
 
 def test_with_little_room_left_fewer_documents_are_delivered():
@@ -135,15 +140,14 @@ def test_with_little_room_left_fewer_documents_are_delivered():
     requests, outcomes, _ = _turn("E i permessi?", second, history)
 
     assert all(_request_tokens(r) <= CONTEXT_WINDOW for r in requests)
-    assert outcomes[0]["status"] == "ok"
-    assert 0 < len(outcomes[0]["documents"]) < len(second)
+    assert 0 < _delivered(outcomes[0]) < len(second)
 
 
 def test_without_history_the_documents_fill_the_turn_budget_as_before():
     documents = [{"document_id": f"doc-{n}", "content": "c" * _chars(1_500)} for n in range(4)]
     _, outcomes, _ = _turn("Quali sono le ferie?", documents)
 
-    assert len(outcomes[0]["documents"]) == len(documents)
+    assert _delivered(outcomes[0]) == len(documents)
 
 
 def test_the_streaming_path_counts_the_history_too():
@@ -174,4 +178,4 @@ def test_the_streaming_path_counts_the_history_too():
 
     asyncio.run(run())
 
-    assert outcomes[0]["reason"] == "context budget of this turn exhausted"
+    assert outcomes[0] == "unanswerable: context budget of this turn exhausted"

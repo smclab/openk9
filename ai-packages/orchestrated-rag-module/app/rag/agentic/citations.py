@@ -55,10 +55,11 @@ MAX_QUOTES = 2
 
 MARKERS_INSTRUCTION = """
 
-Citing the sources: every document returned by `discover` has a `source` number. Every time a
-sentence of your answer states something taken from a document, write its source number in square
-brackets at the end of the sentence, before the full stop, like this: SMC opera dal 1995 [2]. Use
-only the source numbers returned by `discover` and never invent one. Mark each sentence with the
+Citing the sources: every document returned by `discover` starts with its source number, like
+this: Source [2] — Title. Every time a sentence of your answer states something taken from a
+document, write its source number in square brackets at the end of the sentence, before the full
+stop, like this: SMC opera dal 1995 [2]. Use only the source numbers returned by `discover` and
+never invent one. Mark each sentence with the
 one source it took its statement from. Do not mark a sentence you wrote yourself rather than took
 from a document. A source keeps its number for the whole conversation: a sentence that repeats
 what an earlier answer took from a source carries the same number."""
@@ -77,10 +78,10 @@ USED_SOURCES_INSTRUCTION = """ Also fill `used_sources` with the source numbers 
 
 USED_SOURCES_ONLY_INSTRUCTION = """
 
-Citing the sources: every document returned by `discover` has a `source` number. Write no source
-number, bracket or list of sources in the message. Fill `used_sources` with the source numbers of
-the documents your answer takes its statements from; use only the numbers returned by `discover`
-and never invent one."""
+Citing the sources: every document returned by `discover` starts with its source number, like
+this: Source [2] — Title. Write no source number, bracket or list of sources in the message.
+Fill `used_sources` with the source numbers of the documents your answer takes its statements
+from; use only the numbers returned by `discover` and never invent one."""
 
 
 def instructions(retrieve_citations: bool) -> str:

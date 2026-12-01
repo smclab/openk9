@@ -44,6 +44,7 @@ from pydantic_core import to_json
 
 from app.rag.agentic import citations, discovery, retrieval, verifier
 from app.rag.agentic.contracts import (
+    DeliveredSource,
     DiscoveryResult,
     DiscoveryUnanswerable,
     MarkedOrchestratorOutput,
@@ -197,26 +198,26 @@ def build_usage_limits(rag_configuration: dict) -> Optional[UsageLimits]:
     return UsageLimits(request_limit=request_limit)
 
 
-def _serialize_discovery(outcome, deps: AgenticDeps) -> dict:
-    """Esito Discovery → dict per l'orchestratore (contenuto, niente score; design §4). Ogni
-    documento porta il suo numero di fonte, assegnato qui, alla consegna: con ``discover_many`` gli
+def _serialize_discovery(outcome, deps: AgenticDeps) -> str:
+    """Esito Discovery → testo per l'orchestratore (contenuto, niente score; design §4): un blocco
+    per fonte, «Source [n] — Titolo (dominio)» e il testo con gli a capo veri, senza campi vuoti.
+    Come dizionario arrivava al modello in JSON compatto, con escape e nomi dei campi ripetuti.
+    Ogni documento prende il suo numero di fonte qui, alla consegna: con ``discover_many`` gli
     esiti si serializzano nell'ordine delle sotto-domande, quindi anche i numeri. Niente id del
     documento: il modello cita con il numero, e un id lungo davanti finiva copiato nel testo."""
     if isinstance(outcome, DiscoveryUnanswerable):
-        return {"status": "unanswerable", "reason": outcome.reason, "documents": []}
+        return f"unanswerable: {outcome.reason}"
     assert isinstance(outcome, DiscoveryResult)
-    return {
-        "status": "ok",
-        "documents": [
-            {
-                "source": citations.deliver(deps, d.document_id, d.content),
-                "content": d.content,
-                "title": d.title,
-                "domain": d.domain,
-            }
-            for d in outcome.documents
-        ],
-    }
+    return "\n\n".join(
+        DeliveredSource(
+            source=citations.deliver(deps, d.document_id, d.content),
+            document_id=d.document_id,
+            content=d.content,
+            title=d.title,
+            domain=d.domain,
+        ).render()
+        for d in outcome.documents
+    )
 
 
 def _build_system_prompt(
@@ -418,17 +419,17 @@ def build_orchestrator(
                 max_parallel=max_parallel_subtasks,
             )
             subtasks = [
-                {**_serialize_discovery(outcome, ctx.deps), "subtask": request.question}
+                f"Sub-question: {request.question}\n{_serialize_discovery(outcome, ctx.deps)}"
                 for request, outcome in zip(capped, outcomes)
             ]
-            if not dropped:
-                return {"subtasks": subtasks}
-            budget_left = budget - len(capped) > 0
-            return {
-                "subtasks": subtasks,
-                "dropped_subtasks": dropped,
-                "note": DROPPED_SUBTASKS_NOTE if budget_left else SUBTASKS_OVER_BUDGET_NOTE,
-            }
+            if dropped:
+                budget_left = budget - len(capped) > 0
+                subtasks.append(
+                    "Not searched:\n"
+                    + "\n".join(f"- {question}" for question in dropped)
+                    + f"\n{DROPPED_SUBTASKS_NOTE if budget_left else SUBTASKS_OVER_BUDGET_NOTE}"
+                )
+            return "\n\n".join(subtasks)
 
     return agent
 

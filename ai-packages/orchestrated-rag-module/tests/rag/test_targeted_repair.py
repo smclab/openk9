@@ -49,6 +49,14 @@ CHUNK_7 = {
 }
 
 
+def _previews(text: str) -> list[str]:
+    """Le anteprime dei candidati di un ritorno di ``retriever``: ogni blocco senza la riga
+    «Candidate [n]»."""
+    return [
+        block.split("\n", 1)[1] for block in text.split("\n\n") if block.startswith("Candidate [")
+    ]
+
+
 class _Turn:
     """Un turno con il Verifier dopo la risposta (#2784): prima delega, risposta, giudizio del
     Verifier in ``verdicts`` (una risposta bocciata, poi la promuove), una delega nella correzione.
@@ -89,10 +97,10 @@ class _Turn:
     def _discovery(self, messages, info: AgentInfo) -> ModelResponse:
         last = messages[-1].parts[-1]
         if isinstance(last, ToolReturnPart):
-            self.candidates.append([c["content_preview"] for c in last.content])
+            self.candidates.append(_previews(last.content))
             selection = next(t for t in info.output_tools if "Selection" in t.name)
             return ModelResponse(
-                parts=[ToolCallPart(selection.name, {"document_ids": ["manuale-ferie"]})]
+                parts=[ToolCallPart(selection.name, {"candidates": [1]})]
             )
         self.prompts.append(
             next(p.content for p in messages[0].parts if isinstance(p, UserPromptPart))

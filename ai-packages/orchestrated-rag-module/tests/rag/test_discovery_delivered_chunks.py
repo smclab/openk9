@@ -50,8 +50,16 @@ def _deps(records, **llm_configuration):
     return deps
 
 
+def _previews(text: str) -> list[str]:
+    """Le anteprime dei candidati di un ritorno di ``retriever``: ogni blocco senza la riga
+    «Candidate [n]»."""
+    return [
+        block.split("\n", 1)[1] for block in text.split("\n\n") if block.startswith("Candidate [")
+    ]
+
+
 def _delegate(deps, select):
-    """Una delega: il Discovery cerca una volta e sceglie ``select`` fra i candidati.
+    """Una delega: il Discovery cerca una volta e sceglie i candidati numero ``select``.
 
     Ritorna l'esito e le anteprime dei candidati che il Discovery ha visto."""
     seen = []
@@ -59,10 +67,10 @@ def _delegate(deps, select):
     def model(messages, info: AgentInfo) -> ModelResponse:
         last = messages[-1].parts[-1]
         if isinstance(last, ToolReturnPart):
-            seen.extend(last.content)
+            seen.extend(_previews(last.content))
             selection = next(t for t in info.output_tools if "Selection" in t.name)
             return ModelResponse(
-                parts=[ToolCallPart(selection.name, {"document_ids": select})]
+                parts=[ToolCallPart(selection.name, {"candidates": select})]
             )
         return ModelResponse(parts=[ToolCallPart("retriever", {"question": "ferie"})])
 
@@ -71,15 +79,15 @@ def _delegate(deps, select):
             request=SubAgentRequest(question="ferie"), deps=deps, model=FunctionModel(model)
         )
     )
-    return outcome, [candidate["content_preview"] for candidate in seen]
+    return outcome, seen
 
 
 def test_a_second_delegation_finds_new_text():
     deps = _deps([CHUNK_1])
-    _delegate(deps, ["ferie"])
+    _delegate(deps, [1])
 
     deps.retrieve_fn = lambda **_: [dict(CHUNK_1), dict(CHUNK_7)]
-    outcome, candidates = _delegate(deps, ["ferie"])
+    outcome, candidates = _delegate(deps, [1])
 
     assert CHUNK_1["content"] not in candidates
     assert CHUNK_7["content"] in candidates
@@ -89,20 +97,20 @@ def test_a_second_delegation_finds_new_text():
 
 def test_chunks_seen_but_not_chosen_stay_searchable():
     deps = _deps([CHUNK_1, OTHER])
-    _delegate(deps, ["ferie"])
+    _delegate(deps, [1])
 
-    _, candidates = _delegate(deps, ["permessi"])
+    _, candidates = _delegate(deps, [1])
 
     assert candidates == [OTHER["content"]]
 
 
 def test_the_turn_budget_does_not_count_the_same_text_twice():
     deps = _deps([CHUNK_1], context_window=100_000)
-    _delegate(deps, ["ferie"])
+    _delegate(deps, [1])
     after_first = deps.delivered_tokens
 
     deps.retrieve_fn = lambda **_: [dict(CHUNK_1), dict(CHUNK_7)]
-    _delegate(deps, ["ferie"])
+    _delegate(deps, [1])
 
     added = deps.delivered_tokens - after_first
     assert added == len(CHUNK_7["content"]) / discovery.retrieval.TOKEN_SIZE
@@ -112,8 +120,8 @@ def test_a_text_search_excludes_the_delivered_text():
     # la ricerca testuale non ha chunk_idx: il record e' il testo intero del documento
     document = {"document_id": "ferie", "content": "Manuale ferie, testo intero."}
     deps = _deps([document])
-    _delegate(deps, ["ferie"])
+    _delegate(deps, [1])
 
-    _, candidates = _delegate(deps, ["ferie"])
+    _, candidates = _delegate(deps, [1])
 
     assert candidates == []

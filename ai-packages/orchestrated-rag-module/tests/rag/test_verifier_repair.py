@@ -76,7 +76,7 @@ def test_discovery_records_the_documents_delivered_to_the_orchestrator():
         if len(messages) == 1:
             return ModelResponse(parts=[ToolCallPart("retriever", {"question": "sedi"})])
         selection = next(t for t in info.output_tools if "Selection" in t.name)
-        return ModelResponse(parts=[ToolCallPart(selection.name, {"document_ids": ["d1"]})])
+        return ModelResponse(parts=[ToolCallPart(selection.name, {"candidates": [1]})])
 
     asyncio.run(
         discovery.run_discovery(

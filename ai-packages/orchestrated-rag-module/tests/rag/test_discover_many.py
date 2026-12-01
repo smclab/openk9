@@ -104,9 +104,10 @@ def test_the_sub_questions_run_together(monkeypatch):
     _run(_deps(parallel_discovery=True), model)
 
     assert peak[0] == 2
-    subtasks = returned[0]["subtasks"]
-    assert [s["subtask"] for s in subtasks] == ["bando A", "bando B"]
-    assert [s["documents"][0]["content"] for s in subtasks] == ["testo bando A", "testo bando B"]
+    assert returned[0] == (
+        "Sub-question: bando A\nSource [1]\ntesto bando A\n\n"
+        "Sub-question: bando B\nSource [2]\ntesto bando B"
+    )
 
 
 def test_sub_questions_over_the_limit_are_dropped_and_reported(monkeypatch):
@@ -119,9 +120,11 @@ def test_sub_questions_over_the_limit_are_dropped_and_reported(monkeypatch):
 
     _run(deps, model)
 
-    assert [s["subtask"] for s in returned[0]["subtasks"]] == ["A", "B"]
-    assert returned[0]["dropped_subtasks"] == ["C"]
-    assert returned[0]["note"] == orchestrator.DROPPED_SUBTASKS_NOTE
+    assert returned[0] == (
+        "Sub-question: A\nSource [1]\ntesto A\n\n"
+        "Sub-question: B\nSource [2]\ntesto B\n\n"
+        f"Not searched:\n- C\n{orchestrator.DROPPED_SUBTASKS_NOTE}"
+    )
     assert deps.discoveries_run == 2
 
 
@@ -136,10 +139,11 @@ def test_the_turn_budget_counts_discover_and_discover_many_together(monkeypatch)
 
     _run(deps, model)
 
-    assert [s["subtask"] for s in returned[0]["subtasks"]] == ["A"]
-    assert returned[0]["dropped_subtasks"] == ["B", "C"]
     # il budget e' finito: un'altra chiamata non le cercherebbe, la risposta deve dire "non cercato"
-    assert returned[0]["note"] == orchestrator.SUBTASKS_OVER_BUDGET_NOTE
+    assert returned[0] == (
+        "Sub-question: A\nSource [1]\ntesto A\n\n"
+        f"Not searched:\n- B\n- C\n{orchestrator.SUBTASKS_OVER_BUDGET_NOTE}"
+    )
 
 
 def test_sub_questions_dropped_by_the_limit_are_searched_by_a_following_call(monkeypatch):
@@ -165,8 +169,9 @@ def test_sub_questions_dropped_by_the_limit_are_searched_by_a_following_call(mon
             requests = [{"question": q} for q in ["A", "B", "C"]]
             return ModelResponse(parts=[ToolCallPart("discover_many", {"requests": requests})])
         if len(returns) == 1:
-            notes.append(returns[0].content["note"])
-            dropped = [{"question": q} for q in returns[0].content["dropped_subtasks"]]
+            not_searched = returns[0].content.split("Not searched:\n")[1].splitlines()
+            notes.append(not_searched[-1])
+            dropped = [{"question": line[2:]} for line in not_searched if line.startswith("- ")]
             return ModelResponse(parts=[ToolCallPart("discover_many", {"requests": dropped})])
         args = {"status": "ok", "message": "confronto", "used_document_ids": []}
         return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, args)])
@@ -229,11 +234,11 @@ def test_a_full_fan_out_stays_within_the_request_limit():
         if searches < discovery.MAX_RETRIEVER_CALLS:
             return ModelResponse(parts=[ToolCallPart("retriever", {"question": "q"})])
         selection = next(t for t in info.output_tools if "Selection" in t.name)
-        return ModelResponse(parts=[ToolCallPart(selection.name, {"document_ids": ["d1"]})])
+        return ModelResponse(parts=[ToolCallPart(selection.name, {"candidates": [1]})])
 
     deps.discovery_model = FunctionModel(selector)
 
     output, _, _ = _run(deps, model)
 
     assert output.status == "ok"
-    assert len(returned[0]["subtasks"]) == 4
+    assert returned[0].count("Sub-question: ") == 4

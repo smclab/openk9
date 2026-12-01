@@ -54,6 +54,7 @@ chat saved before the list existed rebuilds it from the search results in its hi
 """
 
 import json
+import re
 import uuid
 from datetime import datetime, timezone
 from typing import Optional
@@ -143,9 +144,22 @@ TEXT_LEFT_OUT = (
 )
 
 
+#: The lines a search result keeps in the saved history: the heading of every source
+#: («Source [n] — Title (domain)»), the sub-questions of a fan-out and its searches not run.
+KEPT_LINES = re.compile(r"^(Source \[\d+\]|Sub-question: |Not searched:$|- |unanswerable: )")
+
+
 def _compressed(result):
     """A ``discover`` result with number and title of its sources, without their text; in a
-    ``discover_many`` result, every sub-result. A result without documents stays as it is."""
+    ``discover_many`` result, every sub-result. A result without documents stays as it is.
+
+    The results are text (``DeliveredSource.render``): only the headings of the sources stay. A
+    chat saved before has them as dictionaries, compressed the same way."""
+    if isinstance(result, str):
+        if not any(line.startswith("Source [") for line in result.splitlines()):
+            return result
+        kept = [line for line in result.splitlines() if KEPT_LINES.match(line)]
+        return "\n".join([*kept, TEXT_LEFT_OUT])
     if not isinstance(result, dict):
         return result
     if "subtasks" in result:

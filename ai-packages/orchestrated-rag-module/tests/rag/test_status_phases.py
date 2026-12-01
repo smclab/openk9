@@ -271,7 +271,7 @@ def test_phase_sequence_with_the_verifier(monkeypatch):
 # retriever: «retrieving» esce quando la ricerca parte                         #
 # --------------------------------------------------------------------------- #
 def _discovery_model():
-    """Discovery che cerca una volta e poi seleziona ``d1``.
+    """Discovery che cerca una volta e poi seleziona il candidato 1, ``d1``.
 
     Ogni ricerca ha un testo diverso: le ricerche identiche dello stesso turno si saltano."""
     import itertools
@@ -284,7 +284,7 @@ def _discovery_model():
     def model(messages, info: AgentInfo) -> ModelResponse:
         if isinstance(messages[-1].parts[-1], ToolReturnPart):
             selection = next(t for t in info.output_tools if "Selection" in t.name)
-            return ModelResponse(parts=[ToolCallPart(selection.name, {"document_ids": ["d1"]})])
+            return ModelResponse(parts=[ToolCallPart(selection.name, {"candidates": [1]})])
         return ModelResponse(parts=[ToolCallPart("retriever", {"question": f"q{next(numero)}"})])
 
     return FunctionModel(model)

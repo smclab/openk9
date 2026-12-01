@@ -22,6 +22,7 @@ And where it runs: after the answer, never with bypass_rag."""
 
 import asyncio
 import json
+import re
 from contextlib import asynccontextmanager
 from unittest.mock import MagicMock
 
@@ -117,7 +118,7 @@ def test_a_document_delivered_twice_keeps_both_chunks():
     def select_doc_1(messages, info: AgentInfo) -> ModelResponse:
         if messages[-1].parts[-1].part_kind == "tool-return":
             selection = next(t for t in info.output_tools if "Selection" in t.name)
-            selected = DiscoverySelection(document_ids=["doc-1"]).model_dump()
+            selected = DiscoverySelection(candidates=[1]).model_dump()
             return ModelResponse(parts=[ToolCallPart(selection.name, selected)])
         # ogni delega cerca la sua sotto-domanda: una ricerca identica non si riesegue (#2794)
         question = messages[0].parts[-1].content
@@ -228,8 +229,9 @@ def _discovery_by_title() -> FunctionModel:
         last = messages[-1].parts[-1]
         if last.part_kind == "tool-return":
             selection = next(t for t in info.output_tools if "Selection" in t.name)
-            ids = [c["document_id"] for c in last.content if c["title"] == question]
-            return ModelResponse(parts=[ToolCallPart(selection.name, {"document_ids": ids})])
+            heading = re.compile(rf"^Candidate \[(\d+)\] — {question}$", re.M)
+            chosen = [int(n) for n in heading.findall(last.content)]
+            return ModelResponse(parts=[ToolCallPart(selection.name, {"candidates": chosen})])
         return ModelResponse(parts=[ToolCallPart("retriever", {"question": question})])
 
     return FunctionModel(model)

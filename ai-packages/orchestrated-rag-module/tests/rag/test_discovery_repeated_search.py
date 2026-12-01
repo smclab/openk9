@@ -103,7 +103,7 @@ def test_an_identical_search_is_not_run_again():
     assert "different" in discovery.SEARCH_ALREADY_DONE
     # ...e ha ancora a disposizione le ricerche che non ha usato
     assert len(searches) == discovery.MAX_RETRIEVER_CALLS
-    assert all(isinstance(r, list) for i, r in enumerate(tool_returns) if i != 1)
+    assert all(r.startswith("Candidate [") for i, r in enumerate(tool_returns) if i != 1)
     assert isinstance(outcome, DiscoveryUnanswerable)
 
 
@@ -182,4 +182,4 @@ def test_a_failed_search_can_be_run_again():
     _run(deps, [{"question": "ferie part-time"}], second)
 
     assert searches == ["ferie part-time", "ferie part-time"]
-    assert isinstance(second[0], list)
+    assert second[0].startswith("Candidate [")
