@@ -150,7 +150,7 @@ def test_the_prompt_asks_for_the_cited_source_lists_and_refusals():
 # --------------------------------------------------------------------------- #
 # The verdict becomes the correction                                           #
 # --------------------------------------------------------------------------- #
-def _turn(found, answers, verdicts, *, status="ok"):
+def _turn(found, answers, verdicts, *, status="ok", **rag_configuration):
     """A turn with the Verifier on, after the answer (#2784): the orchestrator searches, then
     answers ``answers[i]`` at its i-th attempt (the answer, then the correction); the same model
     judges as Verifier with ``verdicts`` in turn (``None`` approves). Returns the output the user
@@ -184,7 +184,7 @@ def _turn(found, answers, verdicts, *, status="ok"):
             return ModelResponse(parts=[ToolCallPart(selection.name, {"candidates": chosen})])
         return ModelResponse(parts=[ToolCallPart("retriever", {"question": "q"})])
 
-    deps = _deps(enable_verifier=True, max_iterations=1)
+    deps = _deps(enable_verifier=True, max_iterations=1, **rag_configuration)
     deps.orchestrator_model = FunctionModel(model)
     deps.discovery_model = FunctionModel(discovery_model)
     deps.retrieve_fn = lambda **_: [dict(document) for document in found]
@@ -257,11 +257,24 @@ def test_a_false_not_found_goes_back():
         ["I documenti non parlano delle ferie.", "Le ferie sono 26 giorni [1]."],
         [refusal],
         status="unanswerable",
+        verify_unanswerable=True,
     )
 
     assert "I documenti non parlano delle ferie." in verifier_prompts[0]
     assert "- Le ferie sono 26 giorni [1]" in retry_prompts[0]
     assert output.message == "Le ferie sono 26 giorni [1]."
+
+
+def test_a_not_found_is_not_judged_without_verify_unanswerable():
+    """Senza ``verify_unanswerable`` un «non ho trovato» passa senza giudizio, anche con documenti
+    consegnati: niente chiamata in piu' al Verifier."""
+    output, retry_prompts, verifier_prompts = _turn(
+        [MANUALE], ["I documenti non parlano delle ferie."], [], status="unanswerable"
+    )
+
+    assert verifier_prompts == []
+    assert retry_prompts == []
+    assert output.status == "unanswerable"
 
 
 def test_an_unanswerable_without_documents_is_not_judged(monkeypatch):
@@ -274,7 +287,9 @@ def test_an_unanswerable_without_documents_is_not_judged(monkeypatch):
         args = {"status": "unanswerable", "message": "Non ho trovato nulla."}
         return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, args)])
 
-    output = _verified_turn(_deps(enable_verifier=True), FunctionModel(model))
+    output = _verified_turn(
+        _deps(enable_verifier=True, verify_unanswerable=True), FunctionModel(model)
+    )
 
     assert output.status == "unanswerable"
 
