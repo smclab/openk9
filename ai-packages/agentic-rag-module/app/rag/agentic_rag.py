@@ -2732,15 +2732,23 @@ class RagGraph:
 
         return workflow.compile(checkpointer=self.checkpointer)
 
+    def _turn_input(self, query: str) -> dict:
+        """The graph input of one turn.
+
+        A logged-in conversation reloads the state from its checkpoint, so a
+        field that only some paths write would otherwise keep the value of an
+        earlier turn: the fields that describe this turn alone are set here,
+        whatever path the turn takes."""
+        return {
+            "current_query": query,
+            "original_query": query,
+            "no_context_answer": False,
+            "chat_sequence_number": self.chat_sequence_number,
+        }
+
     def invoke(self, query: str):
         """Invoke the graph with a query"""
-        return self.graph.invoke(
-            {
-                "current_query": query,
-                "chat_sequence_number": self.chat_sequence_number,
-            },
-            config=self.config,
-        )
+        return self.graph.invoke(self._turn_input(query), config=self.config)
 
     def _stream_title(self, title: str):
         yield json.dumps(
@@ -2880,10 +2888,7 @@ class RagGraph:
         citations_filter = CitationsTailFilter(self.retrieve_citations)
 
         for chunk, metadata in self.graph.stream(
-            {
-                "current_query": query,
-                "chat_sequence_number": self.chat_sequence_number,
-            },
+            self._turn_input(query),
             config=self.config,
             stream_mode="messages",
         ):

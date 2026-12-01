@@ -78,7 +78,12 @@ def test_the_graph_runs_on_the_turn_input(guardrail_type):
     _events(graph)
 
     graph.graph.stream.assert_called_once_with(
-        {"current_query": QUERY, "chat_sequence_number": 3},
+        {
+            "current_query": QUERY,
+            "original_query": QUERY,
+            "no_context_answer": False,
+            "chat_sequence_number": 3,
+        },
         config=CONFIG,
         stream_mode="messages",
     )
