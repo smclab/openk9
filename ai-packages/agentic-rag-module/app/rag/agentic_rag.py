@@ -958,6 +958,12 @@ class RagGraph:
         return "\n\n".join(doc.page_content for doc in context)
 
     def input_guardrail_node(self, state: GraphState) -> GraphState:
+        # A logged-in conversation reloads its state from the checkpoint, so
+        # the outcome of the previous turn has to be cleared before this query
+        # is evaluated on its own.
+        state.guardrail_check = False
+        state.guardrail_category = None
+
         if self.input_guardrail.get("enable_input_guardrail"):
             query = state.current_query
             logger.info(
