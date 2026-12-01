@@ -38,12 +38,16 @@ from app.rag.agentic.contracts import (
     DiscoveredDocument,
     DiscoveryResult,
     DocumentRef,
+    MarkedOrchestratorOutput,
     OrchestratorOutput,
 )
 from app.rag.agentic.deps import AgenticDeps
 from app.rag.agentic.persistence import build_checkpoint
 from tests.external_services import test_llm_configuration_mapping as llm_mapping
 from tests.rag.test_chat_compatibility import FakeOpenSearch, _store
+
+#: the LLM configuration of a tenant that turns the markers and the quotes on
+CITED = {"retrieve_citations": True}
 
 
 def _deps(llm_configuration=None, **rag_configuration):
@@ -115,7 +119,7 @@ def test_in_a_fan_out_the_order_of_the_sub_questions_decides(monkeypatch):
 
     monkeypatch.setattr(discovery, "run_discovery", fake_discovery)
     model, returned = _fan_out_orchestrator(["bando A", "bando B"])
-    deps = _deps(parallel_discovery=True)
+    deps = _deps(CITED, parallel_discovery=True)
 
     asyncio.run(orchestrator.run_orchestrator(question="confronta", deps=deps, model=model))
 
@@ -126,6 +130,22 @@ def test_in_a_fan_out_the_order_of_the_sub_questions_decides(monkeypatch):
     assert numbers == [[("a", 1), ("faq", 2)], [("b", 3), ("faq", 2)]]
 
 
+def test_with_the_flag_off_the_documents_get_no_number(monkeypatch):
+    async def fake_discovery(*, request, deps, **_):
+        return DiscoveryResult(documents=[DiscoveredDocument(document_id="a", content="a")])
+
+    monkeypatch.setattr(discovery, "run_discovery", fake_discovery)
+    model, returned = _fan_out_orchestrator(["bando A"])
+    deps = _deps(parallel_discovery=True)
+
+    asyncio.run(orchestrator.run_orchestrator(question="bando", deps=deps, model=model))
+
+    delivered = returned[0]["subtasks"][0]["documents"]
+    assert [d["document_id"] for d in delivered] == ["a"]
+    assert "source" not in delivered[0]
+    assert citations.sources(deps) == []
+
+
 def test_the_prompt_asks_for_the_markers_and_the_quotes_only_when_wanted():
     plain = orchestrator._build_system_prompt(bypass_rag=False, prompt_no_rag=None)
     quoted = orchestrator._build_system_prompt(
@@ -133,9 +153,9 @@ def test_the_prompt_asks_for_the_markers_and_the_quotes_only_when_wanted():
     )
     bypass = orchestrator._build_system_prompt(bypass_rag=True, prompt_no_rag=None)
 
-    assert "SMC opera dal 1995 [2]" in plain
-    assert "leave `citations` empty" in plain
-    assert "Fill `citations`" not in plain
+    assert "SMC opera dal 1995 [2]" not in plain
+    assert "citations" not in plain
+    assert "SMC opera dal 1995 [2]" in quoted
     assert "Fill `citations`" in quoted
     assert "[2]" not in bypass
 
@@ -163,16 +183,26 @@ def test_the_flag_in_the_rag_configuration_is_not_read():
 def test_the_answer_field_asks_for_the_markers():
     """The answer is a field of a structured output: told only in the prompt, the model
     rarely wrote the markers (0 answers out of 10 with gpt-4.1-mini, 9 out of 10 with this)."""
-    schema = OrchestratorOutput.model_json_schema()
+    schema = MarkedOrchestratorOutput.model_json_schema()
 
     assert "square brackets" in schema["properties"]["message"]["description"]
+
+
+@pytest.mark.parametrize("retrieve_citations", [True, False])
+def test_the_answer_field_follows_the_flag(retrieve_citations):
+    agent = orchestrator._orchestrator_for(
+        _deps(llm_configuration={"retrieve_citations": retrieve_citations}), model="test"
+    )
+    message = agent.output_json_schema()["properties"]["message"]
+
+    assert ("square brackets" in message.get("description", "")) is retrieve_citations
 
 
 # --------------------------------------------------------------------------- #
 # Which sources the answer cites                                               #
 # --------------------------------------------------------------------------- #
 def test_the_markers_decide_the_cited_sources():
-    deps = _deps()
+    deps = _deps(CITED)
     _delivered(deps, ("a", "testo a"), ("faq", "testo faq"), ("b", "testo b"))
 
     refs = citations.cited_refs(
@@ -183,7 +213,7 @@ def test_the_markers_decide_the_cited_sources():
 
 
 def test_an_invented_number_cites_nothing():
-    deps = _deps()
+    deps = _deps(CITED)
     _delivered(deps, ("a", "testo a"))
 
     refs = citations.cited_refs(deps, _output("Vero [1]. Inventato [7]."))
@@ -192,7 +222,7 @@ def test_an_invented_number_cites_nothing():
 
 
 def test_an_answer_without_markers_falls_back_to_the_used_documents():
-    deps = _deps()
+    deps = _deps(CITED)
     _delivered(deps, ("a", "testo a"), ("b", "testo b"))
 
     refs = citations.cited_refs(deps, _output("Nessun marcatore.", used=["b"]))
@@ -202,7 +232,7 @@ def test_an_answer_without_markers_falls_back_to_the_used_documents():
 
 def test_a_sentence_removed_in_repair_takes_its_source_away():
     """The Verifier asks to remove a sentence: the final answer decides, not the first one."""
-    deps = _deps()
+    deps = _deps(CITED)
     _delivered(deps, ("a", "testo a"), ("b", "testo b"))
 
     first = citations.cited_refs(deps, _output("Uno [1]. Due [2]."))
@@ -232,15 +262,16 @@ def test_only_the_quotes_really_in_the_source_are_kept():
     ]
 
 
-def test_without_the_flag_the_quotes_are_dropped():
+def test_with_the_flag_off_the_used_documents_are_cited_without_number():
+    """A marker written anyway decides nothing: the sources are the declared ones."""
     deps = _deps()
-    _delivered(deps, ("a", "L'eccellenza dal 1995."))
+    deps.discovered.update({"a": {"content": "testo a"}, "b": {"content": "testo b"}})
 
     refs = citations.cited_refs(
-        deps, _output("Dal 1995 [1].", quotes={"1": ["L'eccellenza dal 1995"]})
+        deps, _output("Dal 1995 [1].", used=["b"], quotes={"1": ["testo a"]})
     )
 
-    assert [(r.document_id, r.quotes) for r in refs] == [("a", [])]
+    assert [(r.document_id, r.ordinal, r.quotes) for r in refs] == [("b", None, None)]
 
 
 # --------------------------------------------------------------------------- #
@@ -277,7 +308,7 @@ def test_a_streamed_answer_survives_malformed_quotes():
     async def stream_function(messages, info: AgentInfo):
         yield {0: DeltaToolCall(name=info.output_tools[0].name, json_args=output_args)}
 
-    deps = _deps()
+    deps = _deps(CITED)
     _delivered(deps, ("a", "Dati Societari - DGS. SMC fa parte del gruppo DGS."))
 
     async def run():

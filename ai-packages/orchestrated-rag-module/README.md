@@ -47,11 +47,11 @@ Each event is a JSON object with a `chunk` and a `type`.
 | Type        | When                                  | `chunk`                                                        |
 |-------------|---------------------------------------|----------------------------------------------------------------|
 | `STATUS`    | before `START`, once per phase        | the phase of the turn, see below                               |
-| `SOURCES`   | before `START`, when sources were delivered | every delivered source: `ordinal`, `document_id`, `title`, `url` |
+| `SOURCES`   | before `START`, when sources were delivered and `retrieve_citations` is on | every delivered source: `ordinal`, `document_id`, `title`, `url` |
 | `START`     | before the first piece of the answer  | empty                                                          |
-| `CHUNK`     | while the answer is written           | a piece of the answer, with the `[n]` markers of its sources   |
+| `CHUNK`     | while the answer is written           | a piece of the answer, with the `[n]` markers of its sources when `retrieve_citations` is on |
 | `TITLE`     | after the answer, first turn of a logged user's chat | the generated title                             |
-| `DOCUMENT`  | after the answer, one per cited source | `ordinal`, `citations` (quotes), `score`, `title`, `url`, `domain` |
+| `DOCUMENT`  | after the answer, one per cited source | `ordinal` and `citations` (quotes) when `retrieve_citations` is on, `score`, `title`, `url`, `domain` |
 | `GUARDRAIL` | instead of the answer, when the input guardrail blocks the question | `Guardrail violation`            |
 | `CANCEL`    | instead of the rest of the answer, when the output guardrail or the scope gate blocks it; no `END` follows | `Inappropriate content`, or the redirect message of the scope gate |
 | `ERROR`     | on a failure                          | an opaque message; `message` carries the reason of a refusal   |
@@ -95,8 +95,10 @@ and `prompt_no_rag`, `chunk_window`, `range_values`, `metadata`,
 `enable_real_time_evaluation` (as there, the turn also skips the input
 guardrail and the intent detection) and the guardrails configuration. As
 there, `retrieve_citations` is a field of the LLM configuration, not of the
-RAG configuration: it adds the quotes to the `DOCUMENT` events, while the
-`[n]` markers are always there. `rerank` is read but does not work yet, here
+RAG configuration: it turns on together the `[n]` markers, the `SOURCES`
+event and the quotes on the `DOCUMENT` events. With it off the answer has no
+marker and the `DOCUMENT` events are the documents the orchestrator declares
+it used, with no `ordinal`. `rerank` is read but does not work yet, here
 as in `agentic-rag-module`: the URL of the reranker never reaches the search. One difference on the output guardrail: the answer streams in
 pieces of 40 characters rather than in the tokens of the provider, so the same
 `output_guardrail_chunk_interval` checks about ten times less often; lower it

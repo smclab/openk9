@@ -41,6 +41,7 @@ from app.rag.agentic import citations, discovery, verifier
 from app.rag.agentic.contracts import (
     DiscoveryResult,
     DiscoveryUnanswerable,
+    MarkedOrchestratorOutput,
     OrchestratorOutput,
     SubAgentRequest,
     VerificationFailed,
@@ -187,17 +188,19 @@ def build_usage_limits(rag_configuration: dict) -> Optional[UsageLimits]:
 
 
 def _serialize_discovery(outcome, deps: AgenticDeps) -> dict:
-    """Esito Discovery → dict per l'orchestratore (id + contenuto, niente score; design §4). Ogni
-    documento porta il suo numero di fonte, assegnato qui, alla consegna: con ``discover_many`` gli
-    esiti si serializzano nell'ordine delle sotto-domande, quindi anche i numeri."""
+    """Esito Discovery → dict per l'orchestratore (id + contenuto, niente score; design §4). Con
+    ``retrieve_citations`` ogni documento porta il suo numero di fonte, assegnato qui, alla
+    consegna: con ``discover_many`` gli esiti si serializzano nell'ordine delle sotto-domande,
+    quindi anche i numeri."""
     if isinstance(outcome, DiscoveryUnanswerable):
         return {"status": "unanswerable", "reason": outcome.reason, "documents": []}
     assert isinstance(outcome, DiscoveryResult)
+    numbered = bool(deps.llm_configuration.get("retrieve_citations"))
     return {
         "status": "ok",
         "documents": [
             {
-                "source": citations.source_number(deps, d.document_id),
+                **({"source": citations.source_number(deps, d.document_id)} if numbered else {}),
                 "document_id": d.document_id,
                 "content": d.content,
                 "title": d.title,
@@ -313,7 +316,7 @@ def build_orchestrator(
     agent = Agent(
         model,
         name="orchestrator",
-        output_type=OrchestratorOutput,
+        output_type=MarkedOrchestratorOutput if retrieve_citations else OrchestratorOutput,
         deps_type=AgenticDeps,
         # instructions e non system prompt: arrivano a ogni turno, anche con una cronologia che
         # non ha il prompt (un turno con la sola immagine, la cronologia mandata dal client)

@@ -137,13 +137,7 @@ class OrchestratorOutput(BaseModel):
     """Output finale dell'orchestratore (output_type dell'Agent)."""
 
     status: Literal["ok", "unanswerable", "error"]
-    message: str = Field(
-        description=(
-            "the answer for the user; end every sentence taken from a document with the source "
-            "number of that document in square brackets, before the full stop, like this: "
-            "SMC opera dal 1995 [2]"
-        ),
-    )
+    message: str
     used_document_ids: list[str] = Field(
         default_factory=list,
         description=(
@@ -170,6 +164,20 @@ class OrchestratorOutput(BaseModel):
             str(key): [q for q in (raw if isinstance(raw, list) else [raw]) if isinstance(q, str)]
             for key, raw in v.items()
         }
+
+
+class MarkedOrchestratorOutput(OrchestratorOutput):
+    """Output dell'orchestratore con ``retrieve_citations`` attivo: la risposta porta i marcatori
+    ``[n]``. Chiesti solo nel prompt, il modello li scriveva di rado (0 risposte su 10 con
+    gpt-4.1-mini, 9 su 10 chiedendoli anche nella descrizione del campo)."""
+
+    message: str = Field(
+        description=(
+            "the answer for the user; end every sentence taken from a document with the source "
+            "number of that document in square brackets, before the full stop, like this: "
+            "SMC opera dal 1995 [2]"
+        ),
+    )
 
 
 # ── Verifier (opzionale) — output dell'LLM che valuta OrchestratorOutput ──

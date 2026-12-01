@@ -17,6 +17,11 @@
 """
 Sources numbered with markers in the answer, with the contract of agentic-rag-module.
 
+All of it only when the tenant turns ``retrieve_citations`` on. With the flag off the documents
+get no number, the answer carries no marker, no SOURCES event is sent and the DOCUMENT events
+are the ``used_document_ids`` of the answer: a client that does not render the markers would
+show them as text.
+
 - Every document delivered to the orchestrator gets a source number when it is
   delivered, one per document for the whole turn: a document that a second
   delegation delivers again keeps its number. The orchestrator writes ``[n]``
@@ -24,9 +29,8 @@ Sources numbered with markers in the answer, with the contract of agentic-rag-mo
 - Before the answer the SOURCES event lists every delivered source with its
   number, so that a client can link ``[n]`` while the text arrives.
 - At the end the markers decide which sources the answer used: the DOCUMENT
-  events carry only those, each with its number and, when the tenant turns
-  ``retrieve_citations`` on, the quotes the answer took from it. An answer with
-  no marker falls back to ``used_document_ids``.
+  events carry only those, each with its number and the quotes the answer took
+  from it. An answer with no marker falls back to ``used_document_ids``.
 
 The numbers may have gaps: a delivered source the answer does not use keeps
 its number, as in agentic-rag-module.
@@ -53,9 +57,6 @@ only the source numbers returned by `discover` and never invent one. Mark each s
 one source it took its statement from. Do not mark a sentence you wrote yourself rather than took
 from a document."""
 
-MARKERS_ONLY_INSTRUCTION = """ Write no list of sources at the end of the message: these markers
-are the only citation you must produce, and leave `citations` empty."""
-
 QUOTES_INSTRUCTION = """ Write no list of sources at the end of the message. Fill `citations`
 with the quotes: for each source number you marked, the passage your marked sentence took from it,
 copied verbatim word for word and no longer than 25 words: never merge two passages into one
@@ -66,10 +67,9 @@ List every number you marked and no other."""
 
 
 def instructions(retrieve_citations: bool) -> str:
-    """The part of the orchestrator prompt about the markers, and the quotes when asked for."""
-    return MARKERS_INSTRUCTION + (
-        QUOTES_INSTRUCTION if retrieve_citations else MARKERS_ONLY_INSTRUCTION
-    )
+    """The part of the orchestrator prompt about the markers and the quotes: none with the flag
+    off."""
+    return MARKERS_INSTRUCTION + QUOTES_INSTRUCTION if retrieve_citations else ""
 
 
 def source_number(deps: AgenticDeps, document_id: str) -> int:
@@ -126,9 +126,11 @@ def cited_refs(deps: AgenticDeps, output: OrchestratorOutput) -> list[DocumentRe
     The documents the answer cites, for the DOCUMENT events and the saved turn.
 
     With markers, the marked sources in the order of their numbers, each with
-    its number and quotes. Without, the ``used_document_ids`` of the answer,
-    with no number.
+    its number and quotes. Without, or with ``retrieve_citations`` off, the
+    ``used_document_ids`` of the answer, with no number.
     """
+    if not deps.llm_configuration.get("retrieve_citations"):
+        return discovery.resolve_document_refs(deps, output.used_document_ids)
     by_ordinal = {ordinal: document_id for document_id, ordinal in deps.source_ordinals.items()}
     cited, invented = {}, []
     for match in MARKER.finditer(output.message or ""):
@@ -142,11 +144,7 @@ def cited_refs(deps: AgenticDeps, output: OrchestratorOutput) -> list[DocumentRe
         logger.warning(f"[citations] markers {invented} point to no source")
     if not cited:
         return discovery.resolve_document_refs(deps, output.used_document_ids)
-    quotes = (
-        _valid_quotes(output.citations, cited, deps)
-        if deps.llm_configuration.get("retrieve_citations")
-        else {}
-    )
+    quotes = _valid_quotes(output.citations, cited, deps)
     refs = discovery.resolve_document_refs(deps, [cited[ordinal] for ordinal in sorted(cited)])
     for ref in refs:
         ref.ordinal = deps.source_ordinals[ref.document_id]
