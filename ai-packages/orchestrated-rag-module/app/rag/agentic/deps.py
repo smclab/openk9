@@ -82,6 +82,9 @@ class AgenticDeps:
     #: chunk gia' consegnati all'orchestratore in questo turno, come ``(document_id, content)``
     #: (vedi :func:`discovery.chunk_key`): le ricerche successive li escludono dai candidati
     delivered_chunks: set = field(default_factory=set)
+    #: frasi che l'ultimo rifiuto del Verifier chiede di cercare: le deleghe di correzione le
+    #: portano al Discovery negli ``hints`` (vedi ``orchestrator.with_repair_claims``)
+    repair_claims: list[str] = field(default_factory=list)
     #: numero di fonte di ogni documento consegnato all'orchestratore (id -> n), assegnato alla
     #: consegna e stabile nel turno: e' il ``[n]`` dei marcatori della risposta
     source_ordinals: dict = field(default_factory=dict)

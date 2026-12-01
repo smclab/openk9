@@ -259,6 +259,18 @@ def repair_instructions(verdict: VerificationFailed) -> str:
     return "\n".join(lines)
 
 
+def with_repair_claims(deps: AgenticDeps, request: SubAgentRequest) -> SubAgentRequest:
+    """Delega dopo un rifiuto del Verifier: le frasi da cercare arrivano al Discovery negli
+    ``hints``, dal codice, invece che solo nella riformulazione del modello, spesso piu' vaga."""
+    if not deps.repair_claims:
+        return request
+    claims = "\n".join(f'- "{claim}"' for claim in deps.repair_claims)
+    hints = (
+        f"{request.hints}\n" if request.hints else ""
+    ) + f"Look for passages that state or contradict these claims of the answer:\n{claims}"
+    return request.model_copy(update={"hints": hints})
+
+
 #: Temperatura 0: la scelta di cosa delegare deve essere stabile fra richieste uguali.
 ORCHESTRATOR_SETTINGS = {"temperature": 0}
 
@@ -343,6 +355,7 @@ def build_orchestrator(
             return DISCOVERY_LIMIT_REACHED
         ctx.deps.discoveries_run += 1
         ctx.deps.emit_status("discovering")
+        request = with_repair_claims(ctx.deps, request)
         _log_delegation(ctx.deps, request)
         outcome = await discovery.run_discovery(
             request=request,
@@ -363,7 +376,10 @@ def build_orchestrator(
                     f"[orchestrator] discover_many: budget di {MAX_DISCOVERIES_PER_TURN} esaurito"
                 )
                 return DISCOVERY_LIMIT_REACHED
-            capped = requests[: min(max_parallel_subtasks, budget)]
+            capped = [
+                with_repair_claims(ctx.deps, request)
+                for request in requests[: min(max_parallel_subtasks, budget)]
+            ]
             dropped = [request.question for request in requests[len(capped) :]]
             ctx.deps.discoveries_run += len(capped)
             ctx.deps.emit_status("discovering")
@@ -404,7 +420,12 @@ VERIFIER_ERROR = "verifier_error"
 
 async def correct_answer(*, verdict: VerificationFailed, result, deps: AgenticDeps, model=None):
     """La correzione di una risposta bocciata: un nuovo giro dell'orchestratore, che riprende la
-    run della risposta con le istruzioni di riparazione. Ritorna il ``result`` della correzione."""
+    run della risposta con le istruzioni di riparazione. Ritorna il ``result`` della correzione.
+    Le frasi che il verdetto chiede di cercare vanno in ``deps.repair_claims``: le deleghe della
+    correzione le portano al Discovery negli ``hints`` (:func:`with_repair_claims`)."""
+    deps.repair_claims = [
+        item.claim for item in verdict.unsupported_claims if item.action == "search"
+    ]
     spent = RunUsage()
     try:
         return await _orchestrator_for(deps, model).run(
