@@ -32,6 +32,8 @@ import pytest
 from app.rag.agentic import entrypoint, retrieval
 from app.rag.agentic.retrieval import retrieve_uploaded_documents, uploaded_documents_retrieve_fn
 
+from tests.rag.orchestrator_stub import streamed
+
 VECTOR = [0.1, 0.2, 0.3]
 INDEX = "tenant-1-uploaded-documents-index"
 ISOLATION_FILTERS = [
@@ -351,7 +353,7 @@ def test_the_flag_is_saved_with_the_turn(monkeypatch):
             MagicMock(all_messages=lambda: []),
         )
 
-    monkeypatch.setattr(orchestrator, "run_orchestrator", fake_run_orchestrator)
+    monkeypatch.setattr(orchestrator, "stream_orchestrator", streamed(fake_run_orchestrator))
     store = MagicMock()
 
     async def collect():
@@ -361,7 +363,7 @@ def test_the_flag_is_saved_with_the_turn(monkeypatch):
                 rag_type="CHAT_RAG",
                 search_text="cosa dice il contratto?",
                 deps=AgenticDeps(
-                    rag_configuration={"enable_verifier": True},
+                    rag_configuration={},
                     llm_configuration={},
                     opensearch_host="http://os",
                     grpc_host_datasource="ds:9000",

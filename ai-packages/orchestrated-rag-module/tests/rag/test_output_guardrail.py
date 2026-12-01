@@ -32,7 +32,14 @@ import pytest
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 from pydantic_ai.messages import ModelResponse, TextPart
 
-from app.rag.agentic import entrypoint, guardrails, orchestrator, retrieval, streaming
+from app.rag.agentic import (
+    entrypoint,
+    evaluation,
+    guardrails,
+    orchestrator,
+    retrieval,
+    streaming,
+)
 from app.rag.agentic.contracts import OrchestratorOutput
 from app.rag.agentic.deps import AgenticDeps
 
@@ -290,7 +297,11 @@ def _turn(monkeypatch, verdict, *, buffered):
 
     monkeypatch.setattr(orchestrator, "run_orchestrator", fake_run_orchestrator)
     monkeypatch.setattr(orchestrator, "stream_orchestrator", fake_stream_orchestrator)
+    async def no_judges(**_):
+        return None
+
     monkeypatch.setattr(guardrails, "output_guardrail", fake_output_guardrail)
+    monkeypatch.setattr(evaluation, "run_evaluations", no_judges)
     store = MagicMock()
 
     async def collect():
@@ -299,7 +310,8 @@ def _turn(monkeypatch, verdict, *, buffered):
             async for event in entrypoint.run_turn(
                 rag_type="CHAT_RAG",
                 search_text="domanda",
-                deps=_deps(enable_verifier=buffered),
+                # the real-time evaluation is the path that buffers the answer
+                deps=_deps(enable_real_time_evaluation=buffered),
                 store=store,
                 chat_id="c1",
                 user_id="u1",

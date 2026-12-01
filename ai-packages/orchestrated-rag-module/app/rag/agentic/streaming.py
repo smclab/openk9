@@ -19,8 +19,9 @@
 SSE events of an answer, with the protocol of agentic-rag-module: ``SOURCES``,
 ``START``, ``CHUNK``, ``DOCUMENT``, ``CANCEL``, ``ERROR`` and ``END``, plus
 ``STATUS``, the phase of the turn before the answer starts: ``planning``,
-``discovering``, ``retrieving``, ``evaluating`` (only with the Verifier),
-``generating``.
+``discovering``, ``retrieving``, ``evaluating`` (only with the real-time
+evaluation), ``generating``. With the Verifier, ``VERIFICATION`` and
+``REPLACE`` come after the answer.
 
 :func:`stream_answer` consumes an async iterator of text deltas: the deltas of
 the provider while the orchestrator writes (:func:`coalesce`), or a complete
@@ -29,7 +30,7 @@ message cut in pieces (:func:`deltas_from_message`).
 
 import asyncio
 import json
-from typing import Awaitable, Callable, Iterable, Optional
+from typing import AsyncIterator, Awaitable, Callable, Iterable, Optional
 
 from app.utils.logger import get_logger
 
@@ -208,6 +209,17 @@ async def _guarded_chunks(
                 yield _sse(chunk, "CHUNK")
 
 
+async def passes_output_guardrail(text: str, **guard) -> bool:
+    """Whether a complete answer passes the output guardrail of :func:`stream_answer`, with the
+    same checks as a streamed one: the correction of the Verifier, delivered as a replacement."""
+    if guard.get("output_guardrail_type") is None:
+        return True
+    async for event in _guarded_chunks(deltas_from_message(text), **guard):
+        if json.loads(event)["type"] == "CANCEL":
+            return False
+    return True
+
+
 async def stream_answer(
     *,
     deltas,
@@ -220,6 +232,7 @@ async def stream_answer(
     scope_gate_prefix_chars: int = 250,
     scope_gate_redirect_message: str = "",
     sources: Optional[Callable[[], list]] = None,
+    after_answer: Optional[Callable[[], AsyncIterator[str]]] = None,
 ):
     """
     Stream the answer: STATUS ``generating``, SOURCES, START, the CHUNK events,
@@ -243,6 +256,9 @@ async def stream_answer(
     :param sources: Returns the numbered sources of the turn, read when the
         answer starts: they are all known by then, since the tool round ends
         before the model writes.
+    :param after_answer: Yields the events that come once the text is complete
+        and before ``post_stream``: the verdict of the Verifier and its
+        replacement answer. Not called for a blocked answer.
     """
     yield status_event("generating")
     if output_guardrail_type is not None and output_guardrail_type not in (1, 2, 3):
@@ -270,6 +286,9 @@ async def stream_answer(
         if json.loads(event)["type"] == "CANCEL":
             return
 
+    if after_answer is not None:
+        async for event in after_answer():
+            yield event
     title, emit_title, refs = await post_stream()
 
     if emit_title and title:

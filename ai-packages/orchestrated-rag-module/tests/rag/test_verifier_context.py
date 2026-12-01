@@ -17,8 +17,8 @@
 
 """What the Verifier judges on: the conversation of a follow-up, and every chunk
 of a document that two delegations of the turn delivered. Without them it
-rejected correct answers. And where it runs: on the buffered path only, never
-with bypass_rag."""
+rejected correct answers. And where it runs: after the answer, never with
+bypass_rag."""
 
 import asyncio
 import json
@@ -166,42 +166,6 @@ def test_bypass_rag_disables_the_verifier(monkeypatch):
     )
 
     assert output.status == "ok"
-
-
-def test_with_the_verifier_the_answer_is_verified_before_it_streams(monkeypatch):
-    order = []
-    output = OrchestratorOutput(status="ok", message="risposta verificata", used_document_ids=[])
-
-    async def fake_run_orchestrator(*, question, deps, message_history):
-        order.append("run_orchestrator")
-        result = MagicMock()
-        result.all_messages.return_value = []
-        return output, [], result
-
-    @asynccontextmanager
-    async def no_stream(**_):
-        raise AssertionError("with the Verifier the answer must not stream from the provider")
-        yield  # pragma: no cover
-
-    monkeypatch.setattr(orchestrator, "run_orchestrator", fake_run_orchestrator)
-    monkeypatch.setattr(orchestrator, "stream_orchestrator", no_stream)
-
-    async def collect():
-        return [
-            json.loads(event)
-            async for event in entrypoint.run_turn(
-                rag_type="CHAT_RAG",
-                search_text="domanda",
-                deps=_deps(enable_verifier=True),
-                store=FrontendConversationStore(None),
-            )
-        ]
-
-    events = asyncio.run(collect())
-
-    assert order == ["run_orchestrator"]
-    assert [e["type"] for e in events] == ["STATUS", "STATUS", "START", "CHUNK", "END"]
-    assert events[3]["chunk"] == "risposta verificata"
 
 
 def test_with_bypass_rag_the_answer_streams_even_with_the_verifier_on(monkeypatch):

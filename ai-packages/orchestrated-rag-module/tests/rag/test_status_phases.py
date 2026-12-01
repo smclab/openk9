@@ -35,6 +35,7 @@ from pydantic_ai.models.test import TestModel
 
 from app.rag.agentic import entrypoint, orchestrator, streaming
 from app.rag.agentic.deps import AgenticDeps
+from tests.rag.orchestrator_stub import streamed
 
 
 def _deps(**rag_configuration):
@@ -145,7 +146,7 @@ def test_discover_and_retriever_publish_their_phases(monkeypatch):
 # Sequenza completa vista dal frontend                                         #
 # --------------------------------------------------------------------------- #
 def _status_sequence(monkeypatch, *, tools_run: bool):
-    """Guida ``run_turn`` sul path bufferizzato e ritorna le sole fasi STATUS emesse."""
+    """Guida ``run_turn`` con l'orchestratore stubbato e ritorna le sole fasi STATUS emesse."""
     from app.rag.agentic.contracts import OrchestratorOutput
 
     async def fake_run_orchestrator(*, question, deps, message_history=None, **kw):
@@ -161,7 +162,7 @@ def _status_sequence(monkeypatch, *, tools_run: bool):
             MagicMock(new_messages=lambda: []),
         )
 
-    monkeypatch.setattr(orchestrator, "run_orchestrator", fake_run_orchestrator)
+    monkeypatch.setattr(orchestrator, "stream_orchestrator", streamed(fake_run_orchestrator))
 
     eventi = []
 
@@ -169,8 +170,7 @@ def _status_sequence(monkeypatch, *, tools_run: bool):
         async for raw in entrypoint.run_turn(
             rag_type="CHAT_RAG",
             search_text="domanda",
-            # enable_verifier forza il path bufferizzato; run_orchestrator e' comunque stubbato
-            deps=_deps(enable_verifier=True),
+            deps=_deps(),
             store=MagicMock(),
         ):
             eventi.append(json.loads(raw))
@@ -226,11 +226,11 @@ def test_phase_sequence_on_the_streaming_path():
 
 
 # --------------------------------------------------------------------------- #
-# Con il Verifier: evaluating mentre il Verifier giudica                       #
+# Con il Verifier: il giudizio dopo la risposta, non una fase                  #
 # --------------------------------------------------------------------------- #
 def test_phase_sequence_with_the_verifier(monkeypatch):
-    """Con il Verifier la risposta e' gia' scritta quando viene giudicata: la fase di quel tempo
-    e' ``evaluating``, pubblicata prima del giudizio e non a cose fatte."""
+    """Con il Verifier la risposta va in streaming e viene giudicata dopo (#2784): niente fase
+    ``evaluating`` prima della risposta, il verdetto arriva come evento VERIFICATION."""
     from app.rag.agentic.contracts import VerificationOk
     from app.rag.agentic.persistence import FrontendConversationStore
 
@@ -238,10 +238,8 @@ def test_phase_sequence_with_the_verifier(monkeypatch):
     deps.orchestrator_model = TestModel()
     deps.discovery_model = TestModel()
     deps.retrieve_fn = lambda **_: [{"document_id": "doc-1", "content": "testo"}]
-    fasi_al_giudizio = []
 
-    async def fake_verify(*, deps, **_):
-        fasi_al_giudizio.extend(sorted(deps.emitted_phases))
+    async def fake_verify(**_):
         return VerificationOk()
 
     monkeypatch.setattr(orchestrator.verifier, "verify", fake_verify)
@@ -258,55 +256,15 @@ def test_phase_sequence_with_the_verifier(monkeypatch):
         ]
 
     eventi = asyncio.run(scenario())
+    tipi = [e["type"] for e in eventi]
 
     assert [e["chunk"] for e in eventi if e["type"] == "STATUS"] == [
         "planning",
         "discovering",
         "retrieving",
-        "evaluating",
         "generating",
     ]
-    assert "evaluating" in fasi_al_giudizio
-
-
-def test_a_repair_publishes_evaluating_once(monkeypatch):
-    """Il Verifier boccia la prima risposta e giudica la seconda: due giudizi, una fase."""
-    from pydantic_ai.messages import ModelResponse, ToolCallPart
-    from pydantic_ai.models.function import AgentInfo, FunctionModel
-
-    from app.rag.agentic.contracts import (
-        UnsupportedClaim,
-        VerificationFailed,
-        VerificationOk,
-    )
-
-    verdetti = [
-        VerificationFailed(
-            reason="non supportata",
-            unsupported_claims=[UnsupportedClaim(claim="23 citta'", action="remove")],
-        ),
-        VerificationOk(),
-    ]
-
-    async def fake_verify(**_):
-        return verdetti.pop(0)
-
-    monkeypatch.setattr(orchestrator.verifier, "verify", fake_verify)
-
-    def answer(messages, info: AgentInfo) -> ModelResponse:
-        args = {"status": "ok", "message": "risposta", "used_document_ids": []}
-        return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, args)])
-
-    deps = _deps(enable_verifier=True, max_iterations=1)
-    fasi: list = []
-    deps.status_sink = fasi.append
-
-    asyncio.run(
-        orchestrator.run_orchestrator(question="q", deps=deps, model=FunctionModel(answer))
-    )
-
-    assert verdetti == []
-    assert fasi == ["evaluating"]
+    assert tipi.index("CHUNK") < tipi.index("VERIFICATION")
 
 
 # --------------------------------------------------------------------------- #

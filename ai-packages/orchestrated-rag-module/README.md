@@ -64,8 +64,10 @@ Each event is a JSON object with a `chunk` and a `type`.
 | `SOURCES`   | before `START`, when sources were delivered and `retrieve_citations` is on | every delivered source: `ordinal`, `document_id`, `title`, `url` |
 | `START`     | before the first piece of the answer  | empty                                                          |
 | `CHUNK`     | while the answer is written           | a piece of the answer, with the `[n]` markers of its sources when `retrieve_citations` is on |
-| `TITLE`     | after the answer, first turn of a logged user's chat | the generated title                             |
-| `DOCUMENT`  | after the answer, one per cited source | `ordinal` and `citations` (quotes) when `retrieve_citations` is on, `score`, `title`, `url`, `domain` |
+| `REPLACE`   | after the answer, with the Verifier, when it rejected the answer and the correction passed the output guardrail | the whole corrected answer, which replaces the text of the `CHUNK` events |
+| `VERIFICATION` | after the answer (and its `REPLACE`), with the Verifier, for an answer with status `ok` | the verdict on the answer the user keeps: `outcome` is `verified` or `rejected` |
+| `TITLE`     | after the answer and its verdict, first turn of a logged user's chat | the generated title             |
+| `DOCUMENT`  | after the answer and its verdict, one per cited source | `ordinal` and `citations` (quotes) when `retrieve_citations` is on, `score`, `title`, `url`, `domain` |
 | `GUARDRAIL` | instead of the answer, when the input guardrail blocks the question | `Guardrail violation`            |
 | `CANCEL`    | instead of the rest of the answer, when the output guardrail or the scope gate blocks it; no `END` follows | `Inappropriate content`, or the redirect message of the scope gate |
 | `ERROR`     | on a failure                          | an opaque message; `message` carries the reason of a refusal   |
@@ -78,10 +80,20 @@ The `STATUS` phases, in the order they can come:
 | `planning`    | the orchestrator decides whether and what to search           |
 | `discovering` | a search is delegated to the Discovery                        |
 | `retrieving`  | the Discovery searches OpenSearch                             |
-| `evaluating`  | the Verifier or the real-time evaluation judges the answer    |
+| `evaluating`  | the real-time evaluation judges the answer                    |
 | `generating`  | the answer is about to start                                  |
 
 A turn that does not search does not announce `discovering` or `retrieving`.
+
+With the Verifier the answer streams as without it, through the output
+guardrail; the Verifier judges it once complete, and an answer the guardrail
+blocks is not judged. A rejected answer gets one correction, which passes the
+output guardrail like the first answer and arrives as `REPLACE`, followed by
+its own verdict; if the guardrail blocks the correction, the first answer
+stays, with `outcome` `rejected`. A correction may search again: then a new
+`SOURCES` event, with every source of the turn, comes before `REPLACE`. A
+client that does not know `REPLACE` and `VERIFICATION` shows the first
+answer, without its verdict.
 These names differ from the ones the roadmap #2193 anticipated (`planning`,
 `retrieving`, `querying_data`, `evaluating`).
 
@@ -95,8 +107,8 @@ Fields of this module:
 
 | Field                   | Default | Effect |
 |-------------------------|---------|--------|
-| `max_iterations`        | none    | Retries of the orchestrator after a rejection of the Verifier, and the request limit of the turn derived from them; without it there is no request limit, only the six delegations per turn |
-| `enable_verifier`       | `false` | The Verifier checks every claim against the delivered documents and has the orchestrator repair the answer; the answer is buffered until verified; off with `bypass_rag`, since there are no documents to check against |
+| `max_iterations`        | none    | The request limit of each run of the orchestrator (the answer, and the correction after a rejection of the Verifier); without it there is no request limit, only the six delegations per turn |
+| `enable_verifier`       | `false` | The Verifier checks every claim of the streamed answer against the delivered documents, and the orchestrator corrects a rejected answer once (`REPLACE` and `VERIFICATION` events); off with `bypass_rag`, since there are no documents to check against |
 | `parallel_discovery`    | `false` | The orchestrator can delegate independent sub-questions in parallel (`discover_many`) |
 | `max_parallel_subtasks` | `3`     | Sub-questions searched in parallel, between 1 and 4 |
 | `enable_intent_detection` | `false` | Detect the domains of the question among the domains of the tenant and filter the searches on them; skipped anyway for a tenant without domains, without domain documents or with `enable_real_time_evaluation` |

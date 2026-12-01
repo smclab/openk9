@@ -36,6 +36,8 @@ from app.rag.agentic.contracts import OrchestratorOutput
 from app.rag.agentic.deps import AgenticDeps
 from app.rag.agentic.retrieval import get_domains
 
+from tests.rag.orchestrator_stub import streamed
+
 
 TENANT_DOMAINS = [
     {"name": "billing", "description": "Invoices and payments"},
@@ -296,7 +298,7 @@ def _order(monkeypatch, verdict):
 
     monkeypatch.setattr(guardrails, "input_guardrail", fake_guardrail)
     monkeypatch.setattr(entrypoint, "detect_intent", fake_detect)
-    monkeypatch.setattr(orchestrator, "run_orchestrator", fake_run_orchestrator)
+    monkeypatch.setattr(orchestrator, "stream_orchestrator", streamed(fake_run_orchestrator))
 
     async def collect():
         return [
@@ -304,7 +306,7 @@ def _order(monkeypatch, verdict):
             async for event in entrypoint.run_turn(
                 rag_type="CHAT_RAG",
                 search_text="domanda",
-                deps=_deps(enable_verifier=True),
+                deps=_deps(),
                 store=MagicMock(),
             )
         ]

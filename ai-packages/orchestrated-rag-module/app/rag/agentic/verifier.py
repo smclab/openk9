@@ -19,10 +19,10 @@
 Verifier opzionale (Blocco 1) — gate finale sull'output dell'orchestratore.
 
 Implementato come agent LLM che valuta ``OrchestratorOutput`` e ritorna ``VerificationOk`` oppure
-``VerificationFailed(reason, unsupported_claims)``. L'integrazione (design §3, §6): un
-``@orchestrator.output_validator`` che, se ``VerificationFailed``, alza ``ModelRetry`` con le
-istruzioni di riparazione (cercare o togliere ogni affermazione non supportata) forzando un altro
-giro dell'orchestratore. Attivo solo con flag ``enable_verifier``.
+``VerificationFailed(reason, unsupported_claims)``. Gira sulla risposta gia' consegnata
+(``orchestrator.verify_after_answer``, #2784): se ``VerificationFailed``, un solo altro giro
+dell'orchestratore con le istruzioni di riparazione (cercare o togliere ogni affermazione non
+supportata), consegnato come risposta sostitutiva. Attivo solo con flag ``enable_verifier``.
 
 Il giudizio e' solo di *grounding*, sugli stessi documenti consegnati all'orchestratore
 (``deps.delivered_ids``), interi. La storia della conversazione arriva al Verifier per dare senso a

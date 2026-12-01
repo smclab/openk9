@@ -27,14 +27,15 @@ llm_response`` di agentic-rag-module.
   parallelo, al massimo ``max_parallel_subtasks``;
 - ``bypass_rag``: l'orchestratore nasce **senza** il tool ``discover``, quindi il retrieval e'
   irraggiungibile per costruzione. Vedi :func:`build_orchestrator`;
-- ``enable_verifier``: un ``output_validator`` fa giudicare la risposta al Verifier e, se la
-  boccia, rimanda all'orchestratore le affermazioni da cercare o da togliere (self-correction).
+- ``enable_verifier``: il Verifier giudica la risposta gia' consegnata e, se la boccia,
+  l'orchestratore la corregge una volta sola, cercando o togliendo le affermazioni non supportate.
+  Vedi :func:`verify_after_answer`.
 """
 
 from contextlib import asynccontextmanager
 from typing import Optional
 
-from pydantic_ai import Agent, ModelRetry, RunContext
+from pydantic_ai import Agent, RunContext
 from pydantic_ai.usage import RunUsage, UsageLimits
 
 from app.rag.agentic import citations, discovery, verifier
@@ -285,8 +286,6 @@ SUBTASKS_OVER_BUDGET_NOTE = (
 def build_orchestrator(
     model,
     *,
-    enable_verifier: bool = False,
-    verifier_model=None,
     retries: int = 1,
     parallel_discovery: bool = False,
     max_parallel_subtasks: int = 3,
@@ -295,11 +294,8 @@ def build_orchestrator(
     retrieve_citations: bool = False,
     tenant_prompt: Optional[str] = None,
 ) -> Agent:
-    """Crea l'Agent orchestratore con il tool di delega ``discover``.
-
-    Con ``enable_verifier`` registra un ``output_validator`` che esegue il Verifier e, su
-    ``VerificationFailed``, alza ``ModelRetry`` con le istruzioni di riparazione: un nuovo giro
-    dell'orchestratore. ``retries`` limita i tentativi, oltre a ``UsageLimits``.
+    """Crea l'Agent orchestratore con il tool di delega ``discover``. ``retries`` limita i
+    tentativi di un output non valido, oltre a ``UsageLimits``.
 
     Con ``parallel_discovery`` registra anche ``discover_many``, che delega fino a
     ``max_parallel_subtasks`` sotto-domande in parallelo, e aggiunge al prompt le istruzioni di
@@ -309,9 +305,9 @@ def build_orchestrator(
     costruzione (piu' forte di agentic-rag-module, dove ``rag_router_node`` forzava
     ``use_rag=False`` ma la catena restava capace di recuperare). Il system prompt diventa
     ``prompt_no_rag`` del tenant, o :data:`DEFAULT_BYPASS_RAG_PROMPT`, perche' quello di default
-    istruirebbe il modello a chiamare un tool inesistente. Il Verifier viene disattivato: giudica
-    il grounding sui documenti consegnati, che senza retrieval non ci sono, quindi boccerebbe
-    sempre, con retry fino al tetto.
+    istruirebbe il modello a chiamare un tool inesistente. Il Verifier, che gira dopo la risposta,
+    resta spento (:func:`verifier_enabled`): giudica il grounding sui documenti consegnati, che
+    senza retrieval non ci sono, quindi boccerebbe sempre.
     """
     agent = Agent(
         model,
@@ -395,42 +391,55 @@ def build_orchestrator(
                 "note": DROPPED_SUBTASKS_NOTE if budget_left else SUBTASKS_OVER_BUDGET_NOTE,
             }
 
-    if enable_verifier:
-
-        @agent.output_validator
-        async def _verify(ctx: RunContext[AgenticDeps], output: OrchestratorOutput):
-            return await _verified(ctx, output, verifier_model)
-
     return agent
 
 
-async def _verified(ctx: RunContext[AgenticDeps], output: OrchestratorOutput, verifier_model):
-    """Gate finale: Verifier → ModelRetry con le istruzioni di riparazione (self-correction).
-    A riprove esaurite o a Verifier guasto restituisce l'ultima risposta: l'esito resta nel log."""
-    # non verificare gli esiti non-ok (unanswerable/error passano)
-    if output.status != "ok":
-        return output
-    # la risposta e' gia' scritta: da qui in poi l'utente aspetta il giudizio
-    ctx.deps.emit_status("evaluating")
+#: Esiti del Verifier nell'evento VERIFICATION.
+VERIFIED = "verified"
+REJECTED = "rejected"
+
+
+async def correct_answer(*, verdict: VerificationFailed, result, deps: AgenticDeps, model=None):
+    """La correzione di una risposta bocciata: un nuovo giro dell'orchestratore, che riprende la
+    run della risposta con le istruzioni di riparazione. Ritorna il ``result`` della correzione."""
+    spent = RunUsage()
     try:
-        verdict = await verifier.verify(
-            output=output, deps=ctx.deps, usage=ctx.usage, model=verifier_model
+        return await _orchestrator_for(deps, model).run(
+            repair_instructions(verdict),
+            deps=deps,
+            message_history=result.all_messages(),
+            usage=spent,
+            usage_limits=build_usage_limits(deps.rag_configuration),
         )
-    except Exception:
-        # un guasto del Verifier non deve far perdere la risposta: esce non verificata
-        logger.warning(
-            "[orchestrator] verifier: guasto, risposta non verificata restituita", exc_info=True
-        )
-        return output
+    finally:
+        deps.usage.incr(spent)
+
+
+async def verify_after_answer(
+    *, output: OrchestratorOutput, result, deps: AgenticDeps, passes_guardrail
+):
+    """
+    Il Verifier sulla risposta gia' consegnata (#2784). Se la boccia, una correzione sola, che
+    passa da ``passes_guardrail`` (il guardrail d'uscita) e dal Verifier come la prima.
+
+    Ritorna ``(output, result, esito, sostituita)``: la risposta che resta all'utente, la run che
+    l'ha scritta, l'esito per l'evento VERIFICATION e se la risposta e' la correzione. Una
+    correzione bloccata dal guardrail lascia la prima risposta, bocciata.
+    """
+    verdict = await verifier.verify(output=output, deps=deps, usage=deps.usage)
     if not isinstance(verdict, VerificationFailed):
-        return output
-    if ctx.retry >= ctx.max_retries:
+        return output, result, {"outcome": VERIFIED}, False
+    corrected = await correct_answer(verdict=verdict, result=result, deps=deps)
+    if not await passes_guardrail(corrected.output.message):
+        logger.warning("[orchestrator] verifier: correzione bloccata dal guardrail d'uscita")
+        return output, result, {"outcome": REJECTED}, False
+    verdict = await verifier.verify(output=corrected.output, deps=deps, usage=deps.usage)
+    if isinstance(verdict, VerificationFailed):
         logger.warning(
-            f"[orchestrator] verifier: riprove esaurite ({ctx.max_retries}), "
-            f"risposta non verificata restituita: {verdict.reason!r}"
+            "[orchestrator] verifier: anche la correzione e' bocciata, consegnata non verificata"
         )
-        return output
-    raise ModelRetry(repair_instructions(verdict))
+        return corrected.output, corrected, {"outcome": REJECTED}, True
+    return corrected.output, corrected, {"outcome": VERIFIED}, True
 
 
 def _log_delegation(deps: AgenticDeps, request: SubAgentRequest) -> None:
@@ -485,12 +494,11 @@ class OrchestratorStream:
         return self.output, self.refs, self.result
 
 
-def _orchestrator_for(deps: AgenticDeps, model=None, *, enable_verifier=False) -> Agent:
+def _orchestrator_for(deps: AgenticDeps, model=None) -> Agent:
     """L'orchestratore configurato dalla RAGConfiguration e dalla configurazione LLM del tenant."""
     cfg = deps.rag_configuration
     return build_orchestrator(
         model or deps.orchestrator_model,
-        enable_verifier=enable_verifier,
         retries=int(cfg.get("max_iterations")) if cfg.get("max_iterations") else 1,
         parallel_discovery=bool(cfg.get("parallel_discovery")),
         max_parallel_subtasks=resolve_max_parallel_subtasks(cfg),
@@ -511,10 +519,10 @@ async def stream_orchestrator(
 ):
     """Variante **streaming** di :func:`run_orchestrator`: cede un :class:`OrchestratorStream`.
 
-    Presuppone il Verifier **disattivato**: ``run_stream()`` non supporta i retry degli
-    ``output_validator``, e ritrattare token gia' inviati richiederebbe un evento SSE che i
-    frontend non gestiscono. Con il Verifier attivo l'entrypoint usa :func:`run_orchestrator`.
+    Il Verifier, se attivo, giudica la risposta dopo lo streaming: :func:`verify_after_answer`.
     """
+    deps.question = question
+    deps.message_history = list(message_history or [])
     spent = RunUsage()
     try:
         async with _orchestrator_for(deps, model).run_stream(
@@ -547,13 +555,12 @@ async def run_orchestrator(
     """
     deps.question = question
     deps.message_history = list(message_history or [])
-    enable_verifier = verifier_enabled(deps.rag_configuration)
-    # Discovery and Verifier share the usage of the run: it is the whole bill of the orchestrator.
+    # The Discovery shares the usage of the run: it is the whole bill of the orchestrator.
     # A usage of its own, not deps.usage, so that its request limit counts its own requests only;
     # added in a finally, so that a run stopped by its limit is billed too.
     spent = RunUsage()
     try:
-        result = await _orchestrator_for(deps, model, enable_verifier=enable_verifier).run(
+        result = await _orchestrator_for(deps, model).run(
             question,
             deps=deps,
             message_history=message_history,

@@ -25,10 +25,10 @@ Entrypoint of the orchestrated pipeline: from a RAG request to its SSE events.
   delegates to :func:`run_turn`.
 
 The orchestrator answers in real streaming: the CHUNK events leave while the
-provider writes the ``message`` field of the structured output. With the
-Verifier enabled the answer is buffered instead: it is verified, possibly
-repaired, and only then streamed in pieces, since a streamed run cannot retry
-and the frontends have no event to take back text already shown.
+provider writes the ``message`` field of the structured output. The Verifier,
+when enabled, judges the answer once it is complete: its verdict comes as a
+VERIFICATION event, and a correction of a rejected answer as a REPLACE event
+(:func:`verification_events`).
 """
 
 import asyncio
@@ -189,6 +189,34 @@ def output_guardrail_options(guardrails_configuration, *, search_text: str, deps
     }
 
 
+async def verification_events(turn: dict, *, deps: AgenticDeps, guard: dict):
+    """
+    The events of the Verifier on a complete answer, which came before as CHUNK
+    events: REPLACE with the correction of a rejected answer, then VERIFICATION
+    with the verdict. ``turn`` holds the ``output``, ``refs`` and ``result`` of
+    the answer, and takes those of the correction when it replaces the answer.
+
+    Nothing without the Verifier, or for an answer that is not ``ok``.
+    """
+    if not orchestrator.verifier_enabled(deps.rag_configuration) or turn["output"].status != "ok":
+        return
+    sources = citations.sources(deps)
+
+    async def passes_guardrail(text: str) -> bool:
+        return await streaming.passes_output_guardrail(text, **guard)
+
+    output, result, verification, replaced = await orchestrator.verify_after_answer(
+        output=turn["output"], result=turn["result"], deps=deps, passes_guardrail=passes_guardrail
+    )
+    if replaced:
+        turn.update(output=output, result=result, refs=citations.cited_refs(deps, output))
+        # the correction may have searched again: its new sources come before its text
+        if (numbered := citations.sources(deps)) != sources:
+            yield json.dumps({"chunk": numbered, "type": "SOURCES"})
+        yield json.dumps({"chunk": output.message, "type": "REPLACE"})
+    yield json.dumps({"chunk": verification, "type": "VERIFICATION"})
+
+
 async def detect_intent(*, rag_type: str, search_text: str, deps: AgenticDeps) -> None:
     """Fill the domains of ``deps``: the ones of the tenant, which the Discovery may choose
     from, and the ones detected for the question, its domain filter. Without intent detection
@@ -288,8 +316,9 @@ async def run_turn(
     The input guardrail comes first: a blocked query gets only the GUARDRAIL and
     END events, and the turn is not saved. The history of the chat comes from
     ``store`` from the second turn on, and the turn is saved there with its
-    title once the answer has been delivered. An answer that the output
-    guardrail blocks ends with a CANCEL event and is not saved either.
+    title once the answer has been delivered and, with the Verifier, judged.
+    An answer that the output guardrail blocks ends with a CANCEL event and is
+    not saved either, nor verified.
 
     After the input guardrail the intent detection gives the domains of the
     question, which the Discovery searches in. A question made of an image
@@ -391,7 +420,7 @@ async def run_turn(
     if not real_time_evaluation:
         await detect_intent(rag_type=rag_type, search_text=search_text, deps=deps)
 
-    if orchestrator.verifier_enabled(deps.rag_configuration) or real_time_evaluation:
+    if real_time_evaluation:
         running = asyncio.ensure_future(
             orchestrator.run_orchestrator(
                 question=search_text, deps=deps, message_history=message_history
@@ -400,27 +429,27 @@ async def run_turn(
         async for event in streaming.relay_until(events, running):
             yield event
         output, refs, result = await running
+        turn = {"output": output, "refs": refs, "result": result}
 
-        evaluation_fields = None
-        if real_time_evaluation:
-            # the Verifier, when on, has already announced this phase
-            if "evaluating" not in deps.emitted_phases:
-                yield streaming.status_event("evaluating")
-            evaluation_fields = await evaluation.run_evaluations(
-                question=search_text,
-                output=output,
-                deps=deps,
-                used_rag=deps.discoveries_run > 0,
-            )
+        yield streaming.status_event("evaluating")
+        evaluation_fields = await evaluation.run_evaluations(
+            question=search_text,
+            output=output,
+            deps=deps,
+            used_rag=deps.discoveries_run > 0,
+        )
 
         async def post_stream():
-            return await finish_turn(output, refs, result, evaluation_fields)
+            return await finish_turn(
+                turn["output"], turn["refs"], turn["result"], evaluation_fields
+            )
 
         async for event in streaming.stream_answer(
             deltas=streaming.deltas_from_message(output.message),
             rag_type=rag_type,
             post_stream=post_stream,
             sources=lambda: citations.sources(deps),
+            after_answer=lambda: verification_events(turn, deps=deps, guard=guard),
             **guard,
         ):
             yield event
@@ -434,15 +463,23 @@ async def run_turn(
         async with orchestrator.stream_orchestrator(
             question=search_text, deps=deps, message_history=message_history
         ) as orchestrator_stream:
+            turn = {}
+
+            async def after_answer():
+                output, refs, result = await orchestrator_stream.finalize()
+                turn.update(output=output, refs=refs, result=result)
+                async for event in verification_events(turn, deps=deps, guard=guard):
+                    yield event
 
             async def post_stream():
-                return await finish_turn(*await orchestrator_stream.finalize())
+                return await finish_turn(turn["output"], turn["refs"], turn["result"])
 
             async for event in streaming.stream_answer(
                 deltas=streaming.coalesce(orchestrator_stream.deltas()),
                 rag_type=rag_type,
                 post_stream=post_stream,
                 sources=lambda: citations.sources(deps),
+                after_answer=after_answer,
                 **guard,
             ):
                 events.put_nowait(event)

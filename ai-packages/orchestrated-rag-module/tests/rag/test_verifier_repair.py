@@ -25,14 +25,12 @@ riprove esaurite l'utente riceveva un errore. Qui:
 - il Verifier giudica sugli stessi documenti consegnati all'orchestratore, interi;
 - il rifiuto elenca le affermazioni non supportate con l'azione di riparazione (cercare/togliere);
 - il messaggio di riprova dice all'orchestratore come riparare;
-- a riprove esaurite si restituisce l'ultima risposta.
+- la correzione, dopo la risposta (#2784), e' una sola.
 """
 
 import asyncio
-import logging
 
-import pytest
-from pydantic_ai.messages import ModelResponse, RetryPromptPart, ToolCallPart
+from pydantic_ai.messages import ModelResponse, ToolCallPart
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 from pydantic_ai.models.test import TestModel
 
@@ -127,76 +125,33 @@ def test_repair_instructions_say_what_to_do_with_each_claim():
     assert "remove" in remove_line.lower()
 
 
-def _run_with_failing_verifier(monkeypatch, attempts):
-    async def always_fails(**_):
-        return VerificationFailed(
-            reason="non supportata",
-            unsupported_claims=[UnsupportedClaim(claim="oltre 30 uffici", action="search")],
-        )
-
-    monkeypatch.setattr(orchestrator.verifier, "verify", always_fails)
-    retry_prompts = []
+def test_the_correction_prompt_carries_the_repair_instructions():
+    """Dopo la risposta (#2784) la correzione e' un nuovo giro dell'orchestratore, che riprende
+    la run della risposta con le istruzioni di riparazione."""
+    verdict = VerificationFailed(
+        reason="non supportata",
+        unsupported_claims=[UnsupportedClaim(claim="oltre 30 uffici", action="search")],
+    )
+    prompts = []
 
     def answer(messages, info: AgentInfo) -> ModelResponse:
-        for message in messages:
-            for part in message.parts:
-                if isinstance(part, RetryPromptPart):
-                    retry_prompts.append(part.model_response())
-        return _final(info, f"risposta {len(retry_prompts) + 1}")
+        prompts.append(messages[-1].parts[-1].content)
+        return _final(info, "risposta corretta")
 
-    deps = _deps(enable_verifier=True, max_iterations=attempts - 1)
-    output, _, _ = asyncio.run(
-        orchestrator.run_orchestrator(question="q", deps=deps, model=FunctionModel(answer))
-    )
-    return output, retry_prompts
-
-
-def test_retry_prompt_carries_the_repair_instructions(monkeypatch):
-    _, retry_prompts = _run_with_failing_verifier(monkeypatch, attempts=2)
-
-    assert retry_prompts
-    assert "oltre 30 uffici" in retry_prompts[0]
-    assert "`discover`" in retry_prompts[0]
-
-
-def test_exhausted_retries_return_the_last_answer(monkeypatch):
-    output, _ = _run_with_failing_verifier(monkeypatch, attempts=2)
-
-    assert output.message == "risposta 2"
-
-
-# --------------------------------------------------------------------------- #
-# Guasto del Verifier                                                          #
-# --------------------------------------------------------------------------- #
-def _run_with_verifier(monkeypatch, verify):
-    monkeypatch.setattr(orchestrator.verifier, "verify", verify)
     deps = _deps(enable_verifier=True)
-    output, _, _ = asyncio.run(
-        orchestrator.run_orchestrator(
-            question="q", deps=deps, model=FunctionModel(lambda _, info: _final(info, "risposta"))
+    first = asyncio.run(
+        orchestrator.run_orchestrator(question="q", deps=deps, model=FunctionModel(answer))
+    )[2]
+    corrected = asyncio.run(
+        orchestrator.correct_answer(
+            verdict=verdict, result=first, deps=deps, model=FunctionModel(answer)
         )
     )
-    return output
 
-
-def test_a_verifier_failure_returns_the_answer_and_logs_the_traceback(monkeypatch, caplog):
-    async def times_out(**_):
-        raise TimeoutError("verifier timeout")
-
-    with caplog.at_level(logging.WARNING, logger="app"):
-        output = _run_with_verifier(monkeypatch, times_out)
-
-    assert output.message == "risposta"
-    warning = next(r for r in caplog.records if r.levelno == logging.WARNING)
-    assert warning.exc_info and isinstance(warning.exc_info[1], TimeoutError)
-
-
-def test_a_cancelled_request_still_stops_the_turn(monkeypatch):
-    async def cancelled(**_):
-        raise asyncio.CancelledError()
-
-    with pytest.raises(asyncio.CancelledError):
-        _run_with_verifier(monkeypatch, cancelled)
+    assert corrected.output.message == "risposta corretta"
+    assert "oltre 30 uffici" in prompts[-1]
+    assert "`discover`" in prompts[-1]
+    assert deps.question == "q"
 
 
 # --------------------------------------------------------------------------- #

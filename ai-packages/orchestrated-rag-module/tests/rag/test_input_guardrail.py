@@ -32,6 +32,8 @@ from app.rag.agentic import entrypoint, guardrails, orchestrator, retrieval
 from app.rag.agentic.contracts import OrchestratorOutput
 from app.rag.agentic.deps import AgenticDeps
 
+from tests.rag.orchestrator_stub import streamed
+
 ENABLED = {
     "input_guardrail": {
         "enable_input_guardrail": True,
@@ -150,7 +152,7 @@ def _turn(monkeypatch, verdict):
     store = MagicMock()
     store.load_message_history.side_effect = lambda chat_id: calls.append("history") or []
     monkeypatch.setattr(guardrails, "input_guardrail", fake_guardrail)
-    monkeypatch.setattr(orchestrator, "run_orchestrator", fake_run_orchestrator)
+    monkeypatch.setattr(orchestrator, "stream_orchestrator", streamed(fake_run_orchestrator))
 
     async def collect():
         return [
@@ -159,7 +161,7 @@ def _turn(monkeypatch, verdict):
                 rag_type="CHAT_RAG",
                 search_text="domanda",
                 deps=AgenticDeps(
-                    rag_configuration={"enable_verifier": True},  # buffered path
+                    rag_configuration={},
                     llm_configuration={},
                     opensearch_host="http://os",
                     grpc_host_datasource="ds:9000",

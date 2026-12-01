@@ -43,6 +43,8 @@ from app.rag.agentic import discovery, entrypoint, guardrails, intent, orchestra
 from app.rag.agentic.contracts import OrchestratorOutput, SubAgentRequest
 from app.rag.agentic.deps import AgenticDeps
 
+from tests.rag.orchestrator_stub import streamed
+
 IMAGE = models.Media(data="aVZCT1J3MEtHZ28=", contentType="image/png")
 
 
@@ -274,14 +276,14 @@ def _turn(monkeypatch, *, search_text, media, history=None):
 
     monkeypatch.setattr(guardrails, "input_guardrail", fake_guardrail)
     monkeypatch.setattr(intent, "detect_domains", fake_detect)
-    monkeypatch.setattr(orchestrator, "run_orchestrator", fake_run_orchestrator)
+    monkeypatch.setattr(orchestrator, "stream_orchestrator", streamed(fake_run_orchestrator))
     prompts, searches = [], []
 
     def model(messages, info: AgentInfo) -> ModelResponse:
         prompts.append((_instructions(messages), messages[-1].parts[-1].content))
         return ModelResponse(parts=[TextPart("Le immagini mostrano due cantieri.")])
 
-    deps = _deps(media=media, enable_verifier=True, enable_intent_detection=True)
+    deps = _deps(media=media, enable_intent_detection=True)
     deps.orchestrator_model = FunctionModel(model)
     deps.retrieve_fn = lambda **kwargs: searches.append(kwargs) or [
         {"document_id": "d1", "content": "Cantiere di via Roma", "title": "Foto 1"},

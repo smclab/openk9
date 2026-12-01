@@ -40,9 +40,10 @@ from pydantic_ai.models.function import AgentInfo, FunctionModel
 
 from app.rag import evaluations
 from app.rag.agentic import entrypoint, evaluation, guardrails, intent, orchestrator
-from app.rag.agentic.contracts import OrchestratorOutput
+from app.rag.agentic.contracts import OrchestratorOutput, VerificationOk
 from app.rag.agentic.deps import AgenticDeps
 from app.rag.agentic.persistence import build_checkpoint
+from tests.rag.orchestrator_stub import streamed
 
 
 def _judges(fail=()):
@@ -175,9 +176,11 @@ def _turn(monkeypatch, *, real_time, judges=None, with_verifier=False):
 
     async def fake_run_orchestrator(*, deps, **_):
         calls.append("orchestrator")
-        if with_verifier:
-            deps.emit_status("evaluating")  # what the Verifier publishes
         return OUTPUT, [], MagicMock(all_messages=lambda: [])
+
+    async def fake_verify(**_):
+        calls.append("verifier")
+        return VerificationOk()
 
     async def fake_evaluations(**_):
         calls.append("evaluation")
@@ -186,6 +189,8 @@ def _turn(monkeypatch, *, real_time, judges=None, with_verifier=False):
     monkeypatch.setattr(guardrails, "input_guardrail", fake_guardrail)
     monkeypatch.setattr(intent, "detect_domains", fake_detect)
     monkeypatch.setattr(orchestrator, "run_orchestrator", fake_run_orchestrator)
+    monkeypatch.setattr(orchestrator, "stream_orchestrator", streamed(fake_run_orchestrator))
+    monkeypatch.setattr(orchestrator.verifier, "verify", fake_verify)
     if judges is None:
         monkeypatch.setattr(evaluation, "run_evaluations", fake_evaluations)
     store = MagicMock()
@@ -196,11 +201,11 @@ def _turn(monkeypatch, *, real_time, judges=None, with_verifier=False):
             async for event in entrypoint.run_turn(
                 rag_type="CHAT_RAG",
                 search_text="Chi e' il RUP?",
-                # the evaluation alone buffers the answer; without it, the Verifier does
+                # the evaluation alone buffers the answer
                 deps=_deps(
                     judges,
                     enable_real_time_evaluation=real_time,
-                    enable_verifier=with_verifier or not real_time,
+                    enable_verifier=with_verifier,
                     enable_intent_detection=True,
                 ),
                 store=store,
@@ -227,7 +232,7 @@ def test_with_real_time_evaluation_the_turn_runs_like_the_evaluation_graph(monke
 def test_with_the_verifier_too_evaluating_comes_once(monkeypatch):
     events, calls, _ = _turn(monkeypatch, real_time=True, with_verifier=True)
 
-    assert calls == ["orchestrator", "evaluation"]
+    assert calls == ["orchestrator", "evaluation", "verifier"]
     phases = [e["chunk"] for e in events if e["type"] == "STATUS"]
     assert phases == ["planning", "evaluating", "generating"]
 
