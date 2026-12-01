@@ -297,3 +297,35 @@ def test_the_repair_says_what_to_do_with_every_sentence():
     assert any(line.startswith('- "C [1].": call `discover`') for line in lines)
     assert '- "D [1].": remove it from the answer.' in lines
     assert "- E [2]" in lines
+
+
+# --------------------------------------------------------------------------- #
+# #2782: statements of absence                                                 #
+# --------------------------------------------------------------------------- #
+TEMPO_PIENO = {
+    "document_id": "manuale",
+    "title": "Manuale ferie",
+    "content": "26 giorni per i dipendenti a tempo pieno.",
+}
+ABSENCE_ANSWER = "26 giorni per il tempo pieno [1]; i documenti non riportano il caso del part-time."
+
+
+def test_a_correct_statement_of_absence_is_approved():
+    """Scenario: una frase di assenza corretta viene approvata."""
+    deps = _deps(TEMPO_PIENO)
+    deps.question = "Quante ferie ha un part-time?"
+
+    [prompt] = _verifier_prompt(deps, _ok(ABSENCE_ANSWER))
+
+    # the code finds nothing to flag, and the prompt tells the model the statement needs no source
+    assert "Automatic checks: none" in prompt
+    rule = verifier.VERIFIER_SYSTEM_PROMPT
+    assert "do not cover" in rule and "needs no source" in rule
+
+
+def test_a_false_statement_of_absence_is_rejected():
+    """Scenario: una frase di assenza falsa viene bocciata."""
+    rule = verifier.VERIFIER_SYSTEM_PROMPT.split("needs no source", 1)[1].split("\n- ", 1)[0]
+
+    assert "unless one of the documents does cover it" in rule
+    assert '"remove"' in rule and "missing_items" in rule

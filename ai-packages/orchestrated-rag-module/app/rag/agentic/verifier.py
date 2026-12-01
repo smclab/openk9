@@ -71,9 +71,11 @@ Your job is to check the citations of the answer, sentence by sentence, all in t
   verdict: check the sentence against the documents yourself.
 - When the question asks for a list (kinds, cases, items, steps), report in `missing_items` every
   item that the documents contain and the answer leaves out, each with its source number.
-- Check also an answer that says the documents do not answer the question: when one of them does
-  answer it, report that sentence with action "remove" and, in `missing_items`, what the documents
-  say, with its source number.
+- A statement that the documents do not cover something ("the documents do not mention the
+  part-time case", or an answer that says they do not answer the question) needs no source: no
+  document can state that something is missing. Approve it,
+  unless one of the documents does cover it: then report that sentence with action "remove" and,
+  in `missing_items`, what the documents say, with its source number.
 - Cited source numbers must be among the provided documents, unless an earlier answer of the
   conversation cites them.
 - The conversation so far, when given, is the context of the question: a follow-up question may
