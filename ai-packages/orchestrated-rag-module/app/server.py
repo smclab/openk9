@@ -817,6 +817,9 @@ async def get_chat(
                 - sources (list): Source documents behind the answer, each with
                   its citations. Turns answered with citations keep only the
                   sources the model cited; the others keep every retrieved one.
+                - verification (dict | None): The verdict of the Verifier on the
+                  answer (``outcome`` and ``reason``), as in the VERIFICATION
+                  event; None for a turn saved without it.
 
     Raises:
         HTTPException:
@@ -943,6 +946,7 @@ async def get_chat(
                 "chat_sequence_number": chat_sequence_number,
                 "retrieve_from_uploaded_documents": retrieve_from_uploaded_documents,
                 "sources": sources,
+                "verification": channel_values.get("verification"),
                 "step": step,
             }
 

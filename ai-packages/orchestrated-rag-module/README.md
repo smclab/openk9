@@ -65,7 +65,7 @@ Each event is a JSON object with a `chunk` and a `type`.
 | `START`     | before the first piece of the answer  | empty                                                          |
 | `CHUNK`     | while the answer is written           | a piece of the answer, with the `[n]` markers of its sources when `retrieve_citations` is on |
 | `REPLACE`   | after the answer, with the Verifier, when it rejected the answer and the correction passed the output guardrail | the whole corrected answer, which replaces the text of the `CHUNK` events |
-| `VERIFICATION` | after the answer (and its `REPLACE`), with the Verifier, for an answer with status `ok` | the verdict on the answer the user keeps: `outcome` is `verified` or `rejected` |
+| `VERIFICATION` | after the answer (and its `REPLACE`), with the Verifier, for an answer with status `ok` | the verdict on the answer the user keeps: `outcome` is `verified`, `rejected` (with the reason of the Verifier in `reason`) or `verifier_error` (the Verifier failed; `reason` is `null`) |
 | `TITLE`     | after the answer and its verdict, first turn of a logged user's chat | the generated title             |
 | `DOCUMENT`  | after the answer and its verdict, one per cited source | `ordinal` and `citations` (quotes) when `retrieve_citations` is on, `score`, `title`, `url`, `domain` |
 | `GUARDRAIL` | instead of the answer, when the input guardrail blocks the question | `Guardrail violation`            |
@@ -93,7 +93,9 @@ its own verdict; if the guardrail blocks the correction, the first answer
 stays, with `outcome` `rejected`. A correction may search again: then a new
 `SOURCES` event, with every source of the turn, comes before `REPLACE`. A
 client that does not know `REPLACE` and `VERIFICATION` shows the first
-answer, without its verdict.
+answer, without its verdict. The verdict is saved with the turn, and
+`/api/rag/chat/{chat_id}` returns it as `verification` in every message
+(`null` for a turn saved without the Verifier).
 These names differ from the ones the roadmap #2193 anticipated (`planning`,
 `retrieving`, `querying_data`, `evaluating`).
 

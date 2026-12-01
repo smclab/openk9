@@ -167,6 +167,25 @@ def test_get_chat_returns_object_with_messages(client, monkeypatch):
     assert body["retrieve_from_uploaded_documents"] is True
 
 
+def test_get_chat_returns_the_verdict_of_each_turn(client, monkeypatch):
+    """#2785: a reloaded chat shows the verdict of the Verifier of every turn; a turn saved
+    without it has none."""
+    verified = _checkpoint(1, retrieve=False)
+    rejected = _checkpoint(2, retrieve=False)
+    checkpoint = json.loads(rejected["_source"]["checkpoint"])
+    checkpoint["channel_values"]["verification"] = {"outcome": "rejected", "reason": "motivo"}
+    rejected["_source"]["checkpoint"] = json.dumps(checkpoint)
+    hits = [verified, rejected]
+    monkeypatch.setattr(server, "get_opensearch_client", lambda *a, **k: _opensearch_mock(hits))
+
+    response = client.get(f"/api/rag/chat/{CHAT_ID}", headers=HEADERS)
+
+    assert response.status_code == 200
+    messages = response.json()["messages"]
+    assert messages[0]["verification"] is None
+    assert messages[1]["verification"] == {"outcome": "rejected", "reason": "motivo"}
+
+
 def test_get_chat_returns_original_question_not_rewritten(client, monkeypatch):
     """A reformulated turn must surface the query the user typed.
 

@@ -394,9 +394,10 @@ def build_orchestrator(
     return agent
 
 
-#: Esiti del Verifier nell'evento VERIFICATION.
+#: Esiti del Verifier nell'evento VERIFICATION e nel turno salvato.
 VERIFIED = "verified"
 REJECTED = "rejected"
+VERIFIER_ERROR = "verifier_error"
 
 
 async def correct_answer(*, verdict: VerificationFailed, result, deps: AgenticDeps, model=None):
@@ -423,23 +424,41 @@ async def verify_after_answer(
     passa da ``passes_guardrail`` (il guardrail d'uscita) e dal Verifier come la prima.
 
     Ritorna ``(output, result, esito, sostituita)``: la risposta che resta all'utente, la run che
-    l'ha scritta, l'esito per l'evento VERIFICATION e se la risposta e' la correzione. Una
-    correzione bloccata dal guardrail lascia la prima risposta, bocciata.
+    l'ha scritta, l'esito (``outcome`` e ``reason``, #2785) per l'evento VERIFICATION e per il
+    turno salvato, e se la risposta e' la correzione. Una correzione bloccata dal guardrail lascia
+    la prima risposta, bocciata con il suo motivo. Un Verifier guasto lascia la risposta che ha
+    davanti, non verificata: l'utente la sta gia' leggendo.
     """
-    verdict = await verifier.verify(output=output, deps=deps, usage=deps.usage)
+    verdict = await _verdict_or_error(output, deps)
+    if verdict is None:
+        return output, result, {"outcome": VERIFIER_ERROR, "reason": None}, False
     if not isinstance(verdict, VerificationFailed):
-        return output, result, {"outcome": VERIFIED}, False
+        return output, result, {"outcome": VERIFIED, "reason": None}, False
+    rejected = {"outcome": REJECTED, "reason": verdict.reason}
     corrected = await correct_answer(verdict=verdict, result=result, deps=deps)
     if not await passes_guardrail(corrected.output.message):
         logger.warning("[orchestrator] verifier: correzione bloccata dal guardrail d'uscita")
-        return output, result, {"outcome": REJECTED}, False
-    verdict = await verifier.verify(output=corrected.output, deps=deps, usage=deps.usage)
+        return output, result, rejected, False
+    verdict = await _verdict_or_error(corrected.output, deps)
+    if verdict is None:
+        return corrected.output, corrected, {"outcome": VERIFIER_ERROR, "reason": None}, True
     if isinstance(verdict, VerificationFailed):
         logger.warning(
             "[orchestrator] verifier: anche la correzione e' bocciata, consegnata non verificata"
         )
-        return corrected.output, corrected, {"outcome": REJECTED}, True
-    return corrected.output, corrected, {"outcome": VERIFIED}, True
+        return corrected.output, corrected, {"outcome": REJECTED, "reason": verdict.reason}, True
+    return corrected.output, corrected, {"outcome": VERIFIED, "reason": None}, True
+
+
+async def _verdict_or_error(output: OrchestratorOutput, deps: AgenticDeps):
+    """Il verdetto del Verifier, o ``None`` se il Verifier fallisce: la risposta e' gia'
+    consegnata, e un errore dopo il testo la toglierebbe all'utente."""
+    try:
+        return await verifier.verify(output=output, deps=deps, usage=deps.usage)
+    except Exception as e:  # noqa: BLE001
+        context = log_context(tenant_id=deps.tenant_id, user_id=deps.user_id, chat_id=deps.chat_id)
+        logger.warning(f"[orchestrator] verifier fallito, risposta non verificata: {e!r} {context}")
+        return None
 
 
 def _log_delegation(deps: AgenticDeps, request: SubAgentRequest) -> None:

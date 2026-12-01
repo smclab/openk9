@@ -194,7 +194,8 @@ async def verification_events(turn: dict, *, deps: AgenticDeps, guard: dict):
     The events of the Verifier on a complete answer, which came before as CHUNK
     events: REPLACE with the correction of a rejected answer, then VERIFICATION
     with the verdict. ``turn`` holds the ``output``, ``refs`` and ``result`` of
-    the answer, and takes those of the correction when it replaces the answer.
+    the answer, and takes those of the correction when it replaces the answer,
+    and the ``verification`` to save with the turn.
 
     Nothing without the Verifier, or for an answer that is not ``ok``.
     """
@@ -214,6 +215,7 @@ async def verification_events(turn: dict, *, deps: AgenticDeps, guard: dict):
         if (numbered := citations.sources(deps)) != sources:
             yield json.dumps({"chunk": numbered, "type": "SOURCES"})
         yield json.dumps({"chunk": output.message, "type": "REPLACE"})
+    turn["verification"] = verification
     yield json.dumps({"chunk": verification, "type": "VERIFICATION"})
 
 
@@ -362,8 +364,8 @@ async def run_turn(
     )
     guard = output_guardrail_options(guardrails_configuration, search_text=search_text, deps=deps)
 
-    async def finish_turn(output, refs, result, evaluation_fields=None):
-        """Title and save once the answer is complete: after the CHUNK events."""
+    async def finish_turn(output, refs, result, evaluation_fields=None, verification=None):
+        """Title and save once the answer is complete: after the CHUNK events and the verdict."""
         title, emit_title = await resolve_conversation_title(
             deps.orchestrator_model,
             enabled=enable_conversation_title,
@@ -386,6 +388,7 @@ async def run_turn(
             used_document_refs=refs,
             message_history=result.all_messages(),
             evaluation_fields=evaluation_fields,
+            verification=verification,
         )
         record_turn(
             turn_span,
@@ -441,7 +444,11 @@ async def run_turn(
 
         async def post_stream():
             return await finish_turn(
-                turn["output"], turn["refs"], turn["result"], evaluation_fields
+                turn["output"],
+                turn["refs"],
+                turn["result"],
+                evaluation_fields,
+                turn.get("verification"),
             )
 
         async for event in streaming.stream_answer(
@@ -472,7 +479,12 @@ async def run_turn(
                     yield event
 
             async def post_stream():
-                return await finish_turn(turn["output"], turn["refs"], turn["result"])
+                return await finish_turn(
+                    turn["output"],
+                    turn["refs"],
+                    turn["result"],
+                    verification=turn.get("verification"),
+                )
 
             async for event in streaming.stream_answer(
                 deltas=streaming.coalesce(orchestrator_stream.deltas()),

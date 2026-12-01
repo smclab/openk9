@@ -15,7 +15,8 @@
 # along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #
 
-"""The Verifier after the answer (#2784).
+"""The Verifier after the answer (#2784), and its verdict up to the client and the saved turn
+(#2785).
 
 The answer streams as with the Verifier off, through the output guardrail; the Verifier judges it
 once it is complete, and its verdict reaches the client as a VERIFICATION event. A rejected answer
@@ -64,20 +65,29 @@ def _deps(**rag_configuration):
     )
 
 
-def _corrector(seen_prompts):
-    """The orchestrator of the correction: it answers CORRECTED to the repair instructions."""
+def _corrector(seen_prompts, message=CORRECTED):
+    """The orchestrator of the correction: it answers ``message`` to the repair instructions."""
 
     def answer(messages, info: AgentInfo) -> ModelResponse:
         seen_prompts.append(messages[-1].parts[-1].content)
-        args = {"status": "ok", "message": CORRECTED, "used_document_ids": []}
+        args = {"status": "ok", "message": message, "used_document_ids": []}
         return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, args)])
 
     return FunctionModel(answer)
 
 
-def _turn(monkeypatch, *, verdicts, guardrails_configuration=None, blocked=(), **rag_configuration):
+def _turn(
+    monkeypatch,
+    *,
+    verdicts,
+    guardrails_configuration=None,
+    blocked=(),
+    correction=CORRECTED,
+    **rag_configuration,
+):
     """A turn whose first answer streams from a fake stream, with the Verifier returning
-    ``verdicts`` in order and the output guardrail blocking the texts in ``blocked``."""
+    ``verdicts`` in order (an exception is raised) and the output guardrail blocking the texts in
+    ``blocked``; the correction answers ``correction``."""
     calls = {"verified": [], "guarded": [], "corrections": [], "order": []}
 
     class Stream:
@@ -101,7 +111,10 @@ def _turn(monkeypatch, *, verdicts, guardrails_configuration=None, blocked=(), *
     async def fake_verify(*, output, **_):
         calls["order"].append("verified")
         calls["verified"].append(output.message)
-        return verdicts.pop(0)
+        verdict = verdicts.pop(0)
+        if isinstance(verdict, Exception):
+            raise verdict
+        return verdict
 
     async def fake_output_guardrail(*, answer, **_):
         calls["guarded"].append(answer)
@@ -112,7 +125,7 @@ def _turn(monkeypatch, *, verdicts, guardrails_configuration=None, blocked=(), *
     monkeypatch.setattr(orchestrator.verifier, "verify", fake_verify)
     monkeypatch.setattr(guardrails, "output_guardrail", fake_output_guardrail)
     deps = _deps(**rag_configuration)
-    deps.orchestrator_model = _corrector(calls["corrections"])
+    deps.orchestrator_model = _corrector(calls["corrections"], correction)
     store = MagicMock()
 
     async def collect():
@@ -324,3 +337,61 @@ def test_a_replacement_blocked_by_the_guardrail_leaves_the_first_answer(monkeypa
     assert verdict["chunk"]["outcome"] == "rejected"
     assert types[-1] == "END"
     assert store.save_turn.call_args.kwargs["response"] == FIRST
+
+
+# --------------------------------------------------------------------------- #
+# Il verdetto fino al client e nel turno salvato (#2785)                        #
+# --------------------------------------------------------------------------- #
+def _verdict(events):
+    return next(e for e in events if e["type"] == "VERIFICATION")["chunk"]
+
+
+def test_a_rejected_answer_arrives_marked_as_not_verified(monkeypatch):
+    """Scenario: una risposta bocciata arriva segnata come non verificata."""
+    events, calls, store = _turn(monkeypatch, verdicts=[REJECTED, REJECTED], correction=FIRST)
+
+    assert calls["verified"] == [FIRST, FIRST]
+    expected = {"outcome": "rejected", "reason": "numero non supportato"}
+    assert _verdict(events) == expected
+    assert store.save_turn.call_args.kwargs["verification"] == expected
+
+
+def test_an_approved_answer_is_saved_as_verified(monkeypatch):
+    events, _, store = _turn(monkeypatch, verdicts=[VerificationOk()])
+
+    assert _verdict(events) == {"outcome": "verified", "reason": None}
+    assert store.save_turn.call_args.kwargs["verification"] == {
+        "outcome": "verified",
+        "reason": None,
+    }
+
+
+def test_a_blocked_replacement_keeps_the_reason_of_the_first_answer(monkeypatch):
+    events, _, store = _turn(
+        monkeypatch, verdicts=[REJECTED], guardrails_configuration=GUARDED, blocked=(CORRECTED,)
+    )
+
+    expected = {"outcome": "rejected", "reason": "numero non supportato"}
+    assert _verdict(events) == expected
+    assert store.save_turn.call_args.kwargs["verification"] == expected
+
+
+def test_a_failed_verifier_delivers_the_answer_as_not_verified(monkeypatch):
+    events, calls, store = _turn(monkeypatch, verdicts=[RuntimeError("verifier down")])
+
+    types = _types(events)
+    assert "ERROR" not in types and "REPLACE" not in types
+    assert types[-1] == "END"
+    assert calls["corrections"] == []
+    expected = {"outcome": "verifier_error", "reason": None}
+    assert _verdict(events) == expected
+    assert store.save_turn.call_args.kwargs["response"] == FIRST
+    assert store.save_turn.call_args.kwargs["verification"] == expected
+
+
+def test_a_verifier_failing_on_the_correction_leaves_it_not_verified(monkeypatch):
+    events, _, store = _turn(monkeypatch, verdicts=[REJECTED, RuntimeError("verifier down")])
+
+    assert next(e for e in events if e["type"] == "REPLACE")["chunk"] == CORRECTED
+    assert _verdict(events) == {"outcome": "verifier_error", "reason": None}
+    assert store.save_turn.call_args.kwargs["response"] == CORRECTED

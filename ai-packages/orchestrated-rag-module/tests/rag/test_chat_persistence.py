@@ -125,6 +125,37 @@ def test_first_turn_starts_at_step_one():
     assert body["metadata"]["step"] == "1"
 
 
+def test_the_verdict_of_the_verifier_is_saved_with_the_turn():
+    """#2785: the verdict is saved with the turn, so that a reloaded chat shows it."""
+    store = _store_with_mock(None)
+    verification = {"outcome": "rejected", "reason": "numero non supportato"}
+
+    store.save_turn(
+        chat_id="chat-1",
+        chat_sequence_number=1,
+        original_query="domanda",
+        current_query="domanda",
+        response="risposta",
+        conversation_title="Titolo",
+        retrieve_from_uploaded_documents=False,
+        used_document_refs=[],
+        message_history=[],
+        verification=verification,
+    )
+
+    checkpoint, _ = _indexed_checkpoint(store)
+    assert checkpoint["channel_values"]["verification"] == verification
+
+
+def test_a_turn_without_the_verifier_saves_no_verdict():
+    store = _store_with_mock(None)
+
+    _save(store, seq=1, title="Titolo")
+
+    checkpoint, _ = _indexed_checkpoint(store)
+    assert "verification" not in checkpoint["channel_values"]
+
+
 def test_the_instructions_of_the_requests_are_not_saved():
     """The agent sends only its own instructions, never those of the past turns: saved, they
     would repeat the prompt in every request of every turn."""

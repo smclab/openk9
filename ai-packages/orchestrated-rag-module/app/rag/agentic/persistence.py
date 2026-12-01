@@ -207,6 +207,7 @@ def build_checkpoint(
     message_history,
     ts: Optional[str] = None,
     evaluation_fields: Optional[dict] = None,
+    verification: Optional[dict] = None,
 ) -> dict:
     """The checkpoint dictionary, before JSON serialization."""
     channel_values = {
@@ -229,6 +230,9 @@ def build_checkpoint(
         }
     # gli esiti della valutazione in tempo reale, nei campi di agentic-rag-module
     channel_values.update(evaluation_fields or {})
+    # il verdetto del Verifier (#2785), che get_chat riporta con il turno
+    if verification is not None:
+        channel_values["verification"] = verification
     return {
         "ts": ts or _now_iso(),
         "channel_values": channel_values,
@@ -277,6 +281,7 @@ class OpenSearchConversationStore:
         message_history,
         ts: Optional[str] = None,
         evaluation_fields: Optional[dict] = None,
+        verification: Optional[dict] = None,
     ) -> None:
         self._ensure_index()
         latest = self._latest_doc(chat_id)
@@ -297,6 +302,7 @@ class OpenSearchConversationStore:
             message_history=message_history,
             ts=ts,
             evaluation_fields=evaluation_fields,
+            verification=verification,
         )
         document = {
             "thread_id": chat_id,
