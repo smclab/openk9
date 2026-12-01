@@ -47,8 +47,9 @@ CONTEXT = [
 ]
 
 
-def _graph(context):
+def _graph(context, retrieve_citations=True):
     graph = RagGraph.__new__(RagGraph)
+    graph.retrieve_citations = retrieve_citations
     graph.config = {}
     graph.graph = MagicMock()
     graph.graph.get_state.return_value = SimpleNamespace(values={"context": context})
@@ -117,3 +118,10 @@ def test_the_document_id_is_there_for_a_bibliography_across_turns():
     ids = [s["document_id"] for s in _event(CONTEXT)["chunk"]]
 
     assert ids == ["doc-1", "doc-2"]
+
+
+def test_nothing_is_emitted_with_the_flag_off():
+    # The answer carries no marker, so there is nothing to link.
+    events = list(_graph(CONTEXT, retrieve_citations=False)._stream_sources_map())
+
+    assert events == []
