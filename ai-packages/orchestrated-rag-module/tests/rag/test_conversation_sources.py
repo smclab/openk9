@@ -92,7 +92,9 @@ def orchestrator_model(
             return approve.name, {"status": "ok"}
         if last.part_kind == "tool-return" and seen is not None:
             seen.append(last.content)
-        if search and last.part_kind != "tool-return":
+        # a correction of the Verifier answers with the documents already found
+        correction = str(last.content).startswith("The verifier rejected")
+        if search and last.part_kind != "tool-return" and not correction:
             return "discover", {"request": {"question": "domanda"}}
         return info.output_tools[0].name, {"status": "ok", "message": message}
 
@@ -187,18 +189,21 @@ def test_the_source_list_is_saved_with_the_turn_and_reloaded(monkeypatch):
             "document_id": "manuale",
             "title": "Manuale ferie",
             "url": "https://intranet/manuale-ferie",
+            "text": DOCUMENTS["manuale"]["content"],
         },
         {
             "ordinal": 2,
             "document_id": "contratto",
             "title": "Contratto",
             "url": "https://intranet/contratto",
+            "text": DOCUMENTS["contratto"]["content"],
         },
         {
             "ordinal": 3,
             "document_id": "regolamento",
             "title": "Regolamento formazione",
             "url": "https://intranet/regolamento-formazione",
+            "text": DOCUMENTS["regolamento"]["content"],
         },
     ]
 
@@ -312,13 +317,20 @@ def test_a_chat_saved_without_the_list_rebuilds_it_from_its_history(monkeypatch)
     )
 
     assert store.load_sources("chat-1") == [
-        {"ordinal": 1, "document_id": "manuale", "title": "Manuale ferie", "url": None},
-        {"ordinal": 2, "document_id": "contratto", "title": "Contratto", "url": None},
+        {
+            "ordinal": 1,
+            "document_id": "manuale",
+            "title": "Manuale ferie",
+            "url": None,
+            "text": "...",
+        },
+        {"ordinal": 2, "document_id": "contratto", "title": "Contratto", "url": None, "text": "..."},
         {
             "ordinal": 3,
             "document_id": "regolamento",
             "title": "Regolamento formazione",
             "url": DOCUMENTS["regolamento"]["url"],
+            "text": "...",
         },
     ]
 
@@ -550,3 +562,102 @@ def test_used_document_ids_left_the_output_and_the_prompt():
 
     assert "used_document_ids" not in OrchestratorOutput.model_json_schema()["properties"]
     assert not any("used_document_ids" in prompt for prompt in prompts)
+
+
+# --------------------------------------------------------------------------- #
+# #2783: a Verifier without memory                                             #
+# --------------------------------------------------------------------------- #
+def saved_messages_text(client) -> str:
+    return json.dumps(saved_values(client)["messages"])
+
+
+def test_an_error_of_an_earlier_turn_does_not_pass_by_repetition(monkeypatch):
+    """Scenario: un errore di un turno prima non passa per ripetizione."""
+    from app.rag.agentic import verifier
+
+    store = _store(monkeypatch, FakeOpenSearch())
+    run_turn(deps_for(["manuale"], "Le ferie sono 28 giorni [1]."), store, 1)
+    prompts = []
+
+    run_turn(
+        deps_for(
+            [],
+            "Ti confermo 28 giorni [1].",
+            search=False,
+            verifier_prompts=prompts,
+            enable_verifier=True,
+        ),
+        store,
+        2,
+    )
+
+    assert f"[source 1] Manuale ferie\n{DOCUMENTS['manuale']['content']}" in prompts[0]
+    assert "not in source [1]: 28" in prompts[0]
+    assert "Le ferie sono 28 giorni [1]." not in prompts[0]
+    assert "repeats what an earlier answer" not in verifier.VERIFIER_SYSTEM_PROMPT
+
+
+def test_the_cost_of_the_verifier_does_not_grow_with_the_conversation(monkeypatch):
+    """Scenario: il costo del Verifier non cresce con la conversazione."""
+    store = _store(monkeypatch, FakeOpenSearch())
+    prompts = []
+    for turn in range(1, 11):
+        prompts.clear()
+        run_turn(
+            deps_for(
+                ["manuale"],
+                f"Risposta del turno {turn}: ferie di 26 giorni [1].",
+                verifier_prompts=prompts,
+                enable_verifier=True,
+            ),
+            store,
+            turn,
+        )
+
+    assert "Risposta del turno 10" in prompts[0]
+    assert not any(f"Risposta del turno {turn}:" in prompts[0] for turn in range(1, 10))
+    assert "Conversation so far" not in prompts[0]
+
+
+def test_the_delivered_text_is_saved_with_the_source_list(monkeypatch):
+    client = FakeOpenSearch()
+    store = _store(monkeypatch, client)
+
+    run_turn(deps_for(["manuale"], "Ferie [1]."), store, 1)
+
+    assert saved_values(client)["sources"][0]["text"] == DOCUMENTS["manuale"]["content"]
+
+
+def test_the_history_keeps_the_verdict_of_the_verifier(monkeypatch):
+    client = FakeOpenSearch()
+    store = _store(monkeypatch, client)
+
+    run_turn(deps_for(["manuale"], "Ferie di 26 giorni [1].", enable_verifier=True), store, 1)
+
+    assert "Ferie di 26 giorni [1]." in saved_messages_text(client)
+    assert "Verifier: approved" in saved_messages_text(client)
+
+
+def test_the_history_keeps_a_rejection_with_its_reason(monkeypatch):
+    from app.rag.agentic import orchestrator
+    from app.rag.agentic.contracts import VerificationFailed
+
+    async def rejects(**_):
+        return VerificationFailed(reason="28 is not in source 1")
+
+    monkeypatch.setattr(orchestrator.verifier, "verify", rejects)
+    client = FakeOpenSearch()
+    store = _store(monkeypatch, client)
+
+    run_turn(deps_for(["manuale"], "Ferie di 28 giorni [1].", enable_verifier=True), store, 1)
+
+    assert "Verifier: rejected: 28 is not in source 1" in saved_messages_text(client)
+
+
+def test_without_the_verifier_the_history_has_no_verdict(monkeypatch):
+    client = FakeOpenSearch()
+    store = _store(monkeypatch, client)
+
+    run_turn(deps_for(["manuale"], "Ferie [1]."), store, 1)
+
+    assert "Verifier:" not in saved_messages_text(client)

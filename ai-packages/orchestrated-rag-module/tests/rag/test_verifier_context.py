@@ -15,10 +15,10 @@
 # along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #
 
-"""What the Verifier judges on: the conversation of a follow-up, and every chunk
-of a document that two delegations of the turn delivered. Without them it
-rejected correct answers. And where it runs: after the answer, never with
-bypass_rag."""
+"""What the Verifier judges on: the question and the answer of the turn only,
+without the conversation (#2783), and the text delivered to the orchestrator,
+also when two delegations of the turn delivered the same document (#2780).
+And where it runs: after the answer, never with bypass_rag."""
 
 import asyncio
 import json
@@ -70,58 +70,43 @@ def _verifier_prompt(deps):
     return prompts[0]
 
 
-def test_the_verifier_reads_the_conversation_of_a_follow_up():
-    deps = _deps()
-    deps.question = "E quanti me ne restano?"
-    deps.message_history = [
-        ModelRequest(parts=[UserPromptPart(content="Quanti giorni di ferie ho?")]),
-        ModelResponse(
-            parts=[
-                ToolCallPart(
-                    "final_result",
-                    {"status": "ok", "message": "Hai 26 giorni.", "used_document_ids": []},
-                )
-            ]
-        ),
-    ]
+def _answer_and_verify(deps, **run):
+    """The answer of the orchestrator, then the Verifier on it, as the turn runs them (#2784)."""
 
-    prompt = _verifier_prompt(deps)
+    async def passes_guardrail(_message):
+        return True
 
-    assert "Conversation so far:" in prompt
-    assert "User: Quanti giorni di ferie ho?" in prompt
-    assert "Assistant: Hai 26 giorni." in prompt
-
-
-def test_a_chat_of_agentic_rag_module_reaches_the_verifier_as_text():
-    deps = _deps()
-    deps.question = "E per la moto?"
-    deps.message_history = [
-        ModelRequest(parts=[UserPromptPart(content="Rimborso per l'auto?")]),
-        ModelResponse(parts=[TextPart(content="0,32 euro al km.")]),
-    ]
-
-    assert "Assistant: 0,32 euro al km." in _verifier_prompt(deps)
-
-
-def test_a_first_turn_has_no_conversation_section():
-    deps = _deps()
-    deps.question = "Quanti giorni di ferie ho?"
-
-    assert "Conversation so far:" not in _verifier_prompt(deps)
-
-
-def test_run_orchestrator_hands_the_history_to_the_verifier():
-    history = [ModelRequest(parts=[UserPromptPart(content="domanda precedente")])]
-    deps = _deps(bypass_rag=True)
-
-    asyncio.run(
-        orchestrator.run_orchestrator(
-            question="seguito", deps=deps, message_history=history, model=TestModel()
+    async def turn():
+        output, _, result = await orchestrator.run_orchestrator(deps=deps, **run)
+        await orchestrator.verify_after_answer(
+            output=output, result=result, deps=deps, passes_guardrail=passes_guardrail
         )
-    )
 
-    assert deps.question == "seguito"
-    assert deps.message_history == history
+    asyncio.run(turn())
+
+
+def test_the_verifier_does_not_read_the_conversation_of_a_follow_up():
+    history = [
+        ModelRequest(parts=[UserPromptPart(content="Quanti giorni di ferie ho?")]),
+        ModelResponse(parts=[TextPart(content="Hai 26 giorni.")]),
+    ]
+    prompts = []
+
+    def model(messages, info: AgentInfo) -> ModelResponse:
+        ok = next((t for t in info.output_tools if "VerificationOk" in t.name), None)
+        if ok is not None:
+            prompts.append(messages[-1].parts[-1].content)
+            return ModelResponse(parts=[ToolCallPart(ok.name, {"status": "ok"})])
+        args = {"status": "ok", "message": "Ne restano 14."}
+        return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, args)])
+
+    deps = _deps(enable_verifier=True)
+    deps.orchestrator_model = FunctionModel(model)
+    _answer_and_verify(deps, question="E quanti me ne restano?", message_history=history)
+
+    assert prompts[0].startswith("User question:\nE quanti me ne restano?\n")
+    assert "Quanti giorni di ferie ho?" not in prompts[0]
+    assert "Hai 26 giorni." not in prompts[0]
 
 
 def test_a_document_delivered_twice_keeps_both_chunks():
@@ -275,19 +260,7 @@ def _two_delegations_turn(message):
     deps.orchestrator_model = FunctionModel(orchestrator_model)
     deps.discovery_model = _discovery_by_title()
     deps.retrieve_fn = lambda query, **_: [dict(record) for record in FOUND[query]]
-
-    async def turn():
-        async def passes_guardrail(_message):
-            return True
-
-        output, _, result = await orchestrator.run_orchestrator(
-            question="Quante ferie ho?", deps=deps
-        )
-        await orchestrator.verify_after_answer(
-            output=output, result=result, deps=deps, passes_guardrail=passes_guardrail
-        )
-
-    asyncio.run(turn())
+    _answer_and_verify(deps, question="Quante ferie ho?")
     return deps, prompts[0]
 
 
@@ -315,3 +288,16 @@ def test_discovered_still_gives_title_and_url_of_the_sources():
 
     assert deps.discovered["id-8834"]["url"] == "u1"
     assert deps.discovered["id-5512"]["title"] == "Contratto"
+
+
+def test_without_markers_the_verifier_gets_the_used_sources():
+    """With ``retrieve_citations`` off the answer names its sources in ``used_sources`` only: the
+    Verifier gets them as cited, also one that an earlier turn delivered."""
+    deps = _deps()
+    deps.sources[1] = {
+        "document_id": "id-8834", "title": "Manuale ferie", "url": None, "text": "26 giorni."
+    }
+    output = OrchestratorOutput(status="ok", message="Le ferie sono 26 giorni.", used_sources=[1])
+
+    assert verifier._cited_sources(deps, output) == "[1]"
+    assert verifier._render_documents(deps, output) == "[source 1] Manuale ferie\n26 giorni."

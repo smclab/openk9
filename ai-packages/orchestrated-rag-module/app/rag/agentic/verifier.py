@@ -29,9 +29,13 @@ Il Verifier controlla le citazioni (#2781): prima :func:`citation_checks` nel co
 richiesta al modello che dice, frase per frase, se la sostiene la fonte citata, un'altra fonte
 consegnata o nessuna, e nelle domande a elenco quali elementi mancano. Giudica sugli stessi
 documenti consegnati all'orchestratore (``deps.delivered_ids``), con il testo che ha letto
-(``citations.deliver``). La storia della conversazione arriva al Verifier per dare senso a una
-domanda di follow-up, e perche' ripetere quello che un turno precedente ha gia' detto non e' un
-errore di grounding.
+(``citations.deliver``), piu' le fonti citate consegnate in un turno prima, con il testo salvato
+nella lista delle fonti.
+
+Il Verifier non ha memoria (#2783): riceve solo la domanda e la risposta del turno, non la
+conversazione. Una frase che ripete una risposta precedente si giudica come le altre, e il prompt
+non cresce con i turni. Il verdetto finale resta nella history dell'orchestratore
+(``orchestrator.history_with_verdict``).
 """
 
 import re
@@ -53,7 +57,7 @@ logger = get_logger(__name__)
 VERIFIER_SYSTEM_PROMPT = """You are a Verifier for a document RAG system. You are given a user
 question, a proposed answer, the source numbers the answer cites with its [n] markers, the findings
 of automatic checks on its citations, and the full content of the documents the answer was written
-from, each with its source number.
+from and of the sources it cites from earlier answers, each with its source number.
 
 Your job is to check the citations of the answer, sentence by sentence, all in this one judgment.
 
@@ -76,11 +80,7 @@ Your job is to check the citations of the answer, sentence by sentence, all in t
   document can state that something is missing. Approve it,
   unless one of the documents does cover it: then report that sentence with action "remove" and,
   in `missing_items`, what the documents say, with its source number.
-- Cited source numbers must be among the provided documents, unless an earlier answer of the
-  conversation cites them.
-- The conversation so far, when given, is the context of the question: a follow-up question may
-  only make sense with it. A claim that repeats what an earlier answer of the conversation says is
-  supported.
+- Cited source numbers must be among the provided documents.
 
 Return VerificationOk when every sentence is supported by the source it cites, no item of a list
 is missing and the answer does not deny what the documents say.
@@ -103,24 +103,6 @@ def build_verifier_agent(model) -> Agent:
         # un giudizio, non una generazione: stessa risposta, stesso verdetto
         model_settings={"temperature": 0},
     )
-
-
-def _render_conversation(messages) -> str:
-    """Domande e risposte dei turni precedenti, in testo. La risposta dell'orchestratore e' il
-    campo ``message`` del suo output strutturato (una tool call); quella di una chat salvata da
-    agentic-rag-module e' testo."""
-    lines = []
-    for message in messages or []:
-        for part in message.parts:
-            if part.part_kind == "user-prompt" and isinstance(part.content, str):
-                lines.append(f"User: {part.content}")
-            elif part.part_kind == "text":
-                lines.append(f"Assistant: {part.content}")
-            elif part.part_kind == "tool-call":
-                answer = part.args_as_dict().get("message")
-                if answer:
-                    lines.append(f"Assistant: {answer}")
-    return "\n".join(lines)
 
 
 def _cited_sources(deps: AgenticDeps, output: OrchestratorOutput) -> str:
@@ -172,18 +154,23 @@ def citation_checks(deps: AgenticDeps, message: str) -> list[str]:
     return findings
 
 
-def _render_documents(deps: AgenticDeps) -> str:
+def _render_documents(deps: AgenticDeps, output: OrchestratorOutput) -> str:
     """I documenti consegnati all'orchestratore, con il testo esatto che ha letto: il Verifier
     deve giudicare sullo stesso contesto da cui la risposta e' stata scritta, non su un estratto
-    ne' sui chunk che il Discovery ha trovato senza sceglierli. Ognuno con il suo numero di fonte,
-    quello dei marcatori, e il titolo, non con l'id."""
+    ne' sui chunk che il Discovery ha trovato senza sceglierli. Poi le fonti che la risposta cita
+    e che un turno prima ha consegnato, con il testo salvato nella lista delle fonti (una fonte
+    della history di un utente anonimo non ce l'ha). Ognuna con il suo numero di fonte, quello dei
+    marcatori e di ``used_sources``, e il titolo, non con l'id."""
     number_of = {source["document_id"]: n for n, source in deps.sources.items()}
+    delivered = [number_of[doc_id] for doc_id in deps.delivered_ids if doc_id in number_of]
+    cited = set(citations.cited_numbers(deps, output)[0])
+    earlier = sorted((cited & deps.sources.keys()) - set(delivered))
     lines = []
-    for doc_id in deps.delivered_ids:
-        source = deps.sources.get(number_of.get(doc_id), {})
+    for n in delivered + earlier:
+        source = deps.sources[n]
         lines.append(
-            f"[source {number_of.get(doc_id)}] {source.get('title') or ''}\n"
-            f"{source.get('text') or ''}"
+            f"[source {n}] {source.get('title') or ''}\n"
+            f"{source.get('text') or '(text not available)'}"
         )
     return "\n\n".join(lines) if lines else "(no documents available)"
 
@@ -203,14 +190,12 @@ async def verify(
 ) -> VerifierOutput:
     """Esegue il Verifier sull'output dell'orchestratore. ``usage`` per il conteggio cumulativo."""
     agent = build_verifier_agent(model or deps.orchestrator_model)
-    conversation = _render_conversation(deps.message_history)
     prompt = (
-        (f"Conversation so far:\n{conversation}\n\n" if conversation else "")
-        + f"User question:\n{deps.question}\n\n"
+        f"User question:\n{deps.question}\n\n"
         f"Proposed answer:\n{output.message}\n\n"
         f"Cited sources: {_cited_sources(deps, output)}\n\n"
         f"{_render_findings(citation_checks(deps, output.message))}\n\n"
-        f"Documents:\n{_render_documents(deps)}"
+        f"Documents:\n{_render_documents(deps, output)}"
     )
     logger.debug(f"[verifier] verifica risposta per q={deps.question!r}")
     result = await agent.run(prompt, deps=deps, usage=usage, conversation_id=deps.chat_id)

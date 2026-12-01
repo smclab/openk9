@@ -418,7 +418,9 @@ async def run_turn(
                 conversation_title=title,
                 retrieve_from_uploaded_documents=retrieve_from_uploaded_documents,
                 used_document_refs=refs,
-                message_history=result.all_messages(),
+                message_history=orchestrator.history_with_verdict(
+                    result.all_messages(), verification
+                ),
                 evaluation_fields=evaluation_fields,
                 verification=verification,
                 sources=citations.sources(deps),

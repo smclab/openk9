@@ -22,8 +22,9 @@ Sources numbered with markers in the answer, with the contract of agentic-rag-mo
   a later delegation or a later turn delivers again keeps its number. The
   orchestrator writes ``[n]`` at the end of each sentence it takes from source
   ``n``.
-- The source list of the conversation (number, document id, title, url) is
-  saved with every turn and restored with the history: :func:`restore`.
+- The source list of the conversation (number, document id, title, url and
+  the text delivered to the orchestrator) is saved with every turn and restored
+  with the history: :func:`restore`.
 - The answer names the sources it used by number, never by document id: it lists them in
   ``used_sources``, and with ``retrieve_citations`` on it also ends each sentence taken from a
   source with ``[n]``. With the flag on the markers decide which sources the answer used, and
@@ -163,18 +164,21 @@ def restore(deps: AgenticDeps, saved) -> None:
                 "document_id": entry.get("document_id"),
                 "title": entry.get("title"),
                 "url": entry.get("url"),
+                "text": entry.get("text"),
             },
         )
 
 
 def sources(deps: AgenticDeps) -> list[dict]:
-    """The source list of the conversation in the order of the numbers: what the turn saves."""
+    """The source list of the conversation in the order of the numbers: what the turn saves,
+    with the delivered text, which the Verifier of a later turn reads for a source it cites."""
     return [
         {
             "ordinal": ordinal,
             "document_id": deps.sources[ordinal]["document_id"],
             "title": deps.sources[ordinal]["title"],
             "url": deps.sources[ordinal]["url"],
+            "text": deps.sources[ordinal].get("text"),
         }
         for ordinal in sorted(deps.sources)
     ]

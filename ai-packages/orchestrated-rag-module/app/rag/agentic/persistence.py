@@ -43,7 +43,8 @@ The shape, as the code that reads it expects:
 ``ModelMessagesTypeAdapter``), or, in a chat started with agentic-rag-module, its messages.
 
 ``channel_values.sources`` holds the source list of the conversation (``ordinal``,
-``document_id``, ``title``, ``url``), so that a document keeps its number in the next turns. A
+``document_id``, ``title``, ``url``, ``text``), so that a document keeps its number in the next
+turns, and the Verifier of a later turn reads the text delivered for a source it cites. A
 chat saved before the list existed rebuilds it from the search results in its history:
 :func:`sources_from_history`.
 
@@ -348,7 +349,8 @@ def sources_from_history(messages, context) -> list:
 
     Every document that a ``discover`` or ``discover_many`` result of the saved history delivered,
     numbered in the order of its first delivery, as the turns number them now: the first turn
-    keeps its numbers, the later ones, which counted again from 1, do not. The results carry no
+    keeps its numbers, the later ones, which counted again from 1, do not. The text is the one of
+    its first delivery. The results carry no
     url: it comes from the documents the latest turn cited (``context``), when they are among them.
     A chat of agentic-rag-module has no such results, and gets an empty list.
     """
@@ -357,6 +359,7 @@ def sources_from_history(messages, context) -> list:
         for metadata in ((item.get("kwargs") or {}).get("metadata") or {} for item in context or [])
     }
     titles: dict = {}
+    texts: dict = {}
     for message in messages or []:
         for part in message.get("parts") or [] if isinstance(message, dict) else []:
             content = part.get("content")
@@ -367,8 +370,15 @@ def sources_from_history(messages, context) -> list:
                     document_id = document.get("document_id")
                     if document_id and document_id not in titles:
                         titles[document_id] = document.get("title")
+                        texts[document_id] = document.get("content")
     return [
-        {"ordinal": n, "document_id": document_id, "title": title, "url": urls.get(document_id)}
+        {
+            "ordinal": n,
+            "document_id": document_id,
+            "title": title,
+            "url": urls.get(document_id),
+            "text": texts[document_id],
+        }
         for n, (document_id, title) in enumerate(titles.items(), 1)
     ]
 

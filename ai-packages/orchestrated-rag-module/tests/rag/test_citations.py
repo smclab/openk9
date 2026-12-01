@@ -393,8 +393,8 @@ def test_sources_lists_every_delivered_source():
     _delivered(deps, ("a", "testo a"), ("b", "testo b"))
 
     assert citations.sources(deps) == [
-        {"ordinal": 1, "document_id": "a", "title": "T-a", "url": None},
-        {"ordinal": 2, "document_id": "b", "title": "T-b", "url": None},
+        {"ordinal": 1, "document_id": "a", "title": "T-a", "url": None, "text": "testo a"},
+        {"ordinal": 2, "document_id": "b", "title": "T-b", "url": None, "text": "testo b"},
     ]
 
 

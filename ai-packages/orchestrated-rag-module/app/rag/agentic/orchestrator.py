@@ -33,11 +33,12 @@ llm_response`` di agentic-rag-module.
 """
 
 from contextlib import asynccontextmanager
+from dataclasses import replace
 from typing import Optional
 
 from pydantic import TypeAdapter, ValidationError
 from pydantic_ai import Agent, ModelRetry, RunContext, TextOutput
-from pydantic_ai.messages import FinalResultEvent
+from pydantic_ai.messages import FinalResultEvent, ModelRequest, ToolReturnPart
 from pydantic_ai.usage import RunUsage, UsageLimits
 from pydantic_core import to_json
 
@@ -545,6 +546,32 @@ async def _verdict_or_error(output: OrchestratorOutput, deps: AgenticDeps):
         return None
 
 
+def history_with_verdict(messages: list, verification: Optional[dict]) -> list:
+    """La history del turno da salvare, con il verdetto finale del Verifier (``verification`` di
+    :func:`verify_after_answer`) accanto alla risposta che resta all'utente: il ritorno del tool di
+    output, che chiude la run, diventa ``Final result processed. Verifier: approved`` (o
+    ``rejected: motivo``). Il Verifier non ha memoria dei turni prima: chi sa che una risposta
+    passata era bocciata e' l'orchestratore. Senza verdetto (Verifier spento o guasto) la history
+    resta com'e'."""
+    outcome = (verification or {}).get("outcome")
+    if outcome == VERIFIED:
+        verdict = "approved"
+    elif outcome == REJECTED:
+        verdict = f"rejected: {verification['reason']}"
+    else:
+        return messages
+    if not messages or not isinstance(messages[-1], ModelRequest):
+        return messages
+    last = messages[-1]
+    parts = [
+        replace(part, content=f"{part.content} Verifier: {verdict}")
+        if isinstance(part, ToolReturnPart)
+        else part
+        for part in last.parts
+    ]
+    return [*messages[:-1], replace(last, parts=parts)]
+
+
 def _log_delegation(deps: AgenticDeps, request: SubAgentRequest) -> None:
     """Una delega al Discovery: cosa l'orchestratore ha chiesto decide cosa viene cercato, ma e'
     testo derivato dalla domanda, quindi sopra DEBUG resta un'impronta."""
@@ -673,7 +700,6 @@ async def stream_orchestrator(
     con ``run_stream``, le fasi del turno arrivano prima della risposta.
     """
     deps.question = question
-    deps.message_history = list(message_history or [])
     _count_prompt_tokens(deps, question, message_history)
     spent = RunUsage()
     try:
@@ -711,7 +737,6 @@ async def run_orchestrator(
     ``message_history`` = history PydanticAI (ripresa conversazione). ``model`` override per i test.
     """
     deps.question = question
-    deps.message_history = list(message_history or [])
     _count_prompt_tokens(deps, question, message_history)
     # The Discovery shares the usage of the run: it is the whole bill of the orchestrator.
     # A usage of its own, not deps.usage, so that its request limit counts its own requests only;

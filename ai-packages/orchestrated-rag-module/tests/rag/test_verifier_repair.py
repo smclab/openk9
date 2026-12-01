@@ -36,6 +36,7 @@ from pydantic_ai.models.test import TestModel
 
 from app.rag.agentic import citations, discovery, orchestrator, verifier
 from app.rag.agentic.contracts import (
+    OrchestratorOutput,
     SubAgentRequest,
     UnsupportedClaim,
     VerificationFailed,
@@ -95,7 +96,7 @@ def test_verifier_sees_the_delivered_documents_in_full():
     deps.delivered_ids = ["d1"]
     citations.deliver(deps, "d1", LONG_TEXT)
 
-    rendered = verifier._render_documents(deps)
+    rendered = verifier._render_documents(deps, OrchestratorOutput(status="ok", message="x"))
 
     assert LONG_TEXT in rendered
     assert "candidato scartato" not in rendered
