@@ -82,6 +82,9 @@ MEDIA_ONLY_QUERY_INSTRUCTION = (
 )
 SCOPE_GATE_REDIRECT_MESSAGE = "Posso aiutarti solo su temi di questo dominio."
 UNEXPECTED_ERROR_MESSAGE = "Unexpected error"
+#: Judges and saves that outlive a client that left: kept here so that they are not
+#: garbage-collected while they run.
+_background_tasks: set = set()
 RATE_LIMIT_MESSAGE = "Rate limit exceeded. Try again later."
 # The user cannot fix the configuration: the detail goes to the log.
 MODEL_WITHOUT_TOOLS_MESSAGE = "The configured language model cannot search the documents."
@@ -459,7 +462,7 @@ async def run_turn(
             output, refs, result = await running
             turn = {"output": output, "refs": refs, "result": result}
 
-            async def post_stream():
+            async def judge_and_finish():
                 # the judges run once the answer has been streamed and judged by the
                 # Verifier, on the answer that is saved, before the turn is saved
                 evaluation_fields = await evaluation.run_evaluations(
@@ -475,6 +478,14 @@ async def run_turn(
                     evaluation_fields,
                     turn.get("verification"),
                 )
+
+            async def post_stream():
+                # the user already has the answer while the judges run: a client that
+                # leaves now cancels the stream, not the judges and the save
+                task = asyncio.ensure_future(judge_and_finish())
+                _background_tasks.add(task)
+                task.add_done_callback(_background_tasks.discard)
+                return await asyncio.shield(task)
 
             async for event in streaming.stream_answer(
                 deltas=streaming.deltas_from_message(output.message),
