@@ -86,6 +86,10 @@ def test_a_lawful_query_passes_after_a_blocked_one():
 
 
 def test_a_query_blocked_after_a_blocked_one_carries_its_own_category():
+    """Passes without the reset too: the block of a new query has always
+    overwritten the category. It guards where the reset sits: cleared after
+    the evaluation, the outcome would let a blocked query through."""
+
     run = _run_node(_graph(), classifier_outcome="HATE_SPEECH")
 
     assert run.state.guardrail_check is True
