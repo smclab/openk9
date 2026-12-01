@@ -40,7 +40,8 @@ The shape, as the code that reads it expects:
   the index.
 
 ``channel_values.messages`` holds the serialized PydanticAI history (round trip through
-``ModelMessagesTypeAdapter``), or, in a chat started with agentic-rag-module, its messages.
+``ModelMessagesTypeAdapter``), or, in a chat started with agentic-rag-module, its messages. The
+search results in it keep only number and title of their sources: :func:`serialize_messages`.
 
 ``channel_values.sources`` holds the source list of the conversation (``ordinal``,
 ``document_id``, ``title``, ``url``, ``text``), so that a document keeps its number in the next
@@ -133,11 +134,40 @@ def serialize_context(used_document_refs: list[DocumentRef]) -> list[dict]:
     return serialized
 
 
+#: Tools whose results carry the text of the sources.
+SEARCH_TOOLS = ("discover", "discover_many")
+
+#: What a search result of the saved history says in place of the text of its sources.
+TEXT_LEFT_OUT = (
+    "The text of these sources is left out of the history: call `discover` again if you need it."
+)
+
+
+def _compressed(result):
+    """A ``discover`` result with number and title of its sources, without their text; in a
+    ``discover_many`` result, every sub-result. A result without documents stays as it is."""
+    if not isinstance(result, dict):
+        return result
+    if "subtasks" in result:
+        return {**result, "subtasks": [_compressed(sub) for sub in result["subtasks"]]}
+    if not result.get("documents"):
+        return result
+    documents = [
+        {key: document[key] for key in ("source", "title") if document.get(key) is not None}
+        for document in result["documents"]
+    ]
+    return {**result, "documents": documents, "note": TEXT_LEFT_OUT}
+
+
 def serialize_messages(message_history) -> list:
     """PydanticAI history → JSON-able (for ``channel_values.messages``).
 
     The instructions of the requests are left out: an agent sends only its own, never those of
     the past turns, so saved they would only repeat the prompt in every request of every turn.
+
+    The search results keep only number and title of their sources: a follow-up would read again
+    the text of every document of every earlier turn, and the cost of the chat would grow with
+    the square of the turns. The text stays in the source list of the conversation, saved apart.
     """
     from dataclasses import replace
 
@@ -148,7 +178,12 @@ def serialize_messages(message_history) -> list:
         replace(m, instructions=None) if isinstance(m, ModelRequest) else m
         for m in message_history or []
     ]
-    return to_jsonable_python(messages)
+    serialized = to_jsonable_python(messages)
+    for message in serialized:
+        for part in message.get("parts") or []:
+            if part.get("part_kind") == "tool-return" and part.get("tool_name") in SEARCH_TOOLS:
+                part["content"] = _compressed(part.get("content"))
+    return serialized
 
 
 def _is_agentic_rag_message(message) -> bool:

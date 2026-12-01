@@ -661,3 +661,70 @@ def test_without_the_verifier_the_history_has_no_verdict(monkeypatch):
     run_turn(deps_for(["manuale"], "Ferie [1]."), store, 1)
 
     assert "Verifier:" not in saved_messages_text(client)
+
+
+# --------------------------------------------------------------------------- #
+# #2791: a compressed history                                                  #
+# --------------------------------------------------------------------------- #
+def recording(model: FunctionModel, history: list) -> FunctionModel:
+    """``model``, recording the messages of every request it gets."""
+
+    def function(messages, info):
+        history.append(messages)
+        return model.function(messages, info)
+
+    async def stream_function(messages, info):
+        history.append(messages)
+        async for delta in model.stream_function(messages, info):
+            yield delta
+
+    return FunctionModel(function, stream_function=stream_function)
+
+
+def past_tool_returns(messages) -> list:
+    """The results of the tools in a history, before the request of the current turn."""
+    return [
+        part.content
+        for message in messages
+        for part in message.parts
+        if part.part_kind == "tool-return" and part.tool_name == "discover"
+    ]
+
+
+def test_a_follow_up_does_not_read_again_the_documents_of_the_earlier_turns(monkeypatch):
+    """Scenario: un seguito non rilegge i documenti dei turni prima."""
+    store = _store(monkeypatch, FakeOpenSearch())
+    for turn, found in enumerate(["manuale", "contratto", "regolamento", "manuale"], 1):
+        run_turn(deps_for([found], f"Risposta {turn} [1]."), store, turn)
+    requests = []
+    deps = deps_for([], "Risposta 5 [1].", search=False)
+    deps.orchestrator_model = recording(deps.orchestrator_model, requests)
+
+    run_turn(deps, store, 5)
+
+    history = json.dumps(past_tool_returns(requests[0]))
+    assert len(past_tool_returns(requests[0])) == 4
+    assert not any(document["content"] in history for document in DOCUMENTS.values())
+    assert past_tool_returns(requests[0])[1]["documents"] == [{"source": 2, "title": "Contratto"}]
+    assert "Risposta 1 [1]." in json.dumps([m.parts for m in requests[0]], default=str)
+
+
+def test_the_citations_stay_consistent_with_a_compressed_history(monkeypatch):
+    """Scenario: le citazioni restano coerenti."""
+    store = _store(monkeypatch, FakeOpenSearch())
+    run_turn(deps_for(["manuale"], "Le ferie sono 26 giorni [1]."), store, 1)
+
+    events = run_turn(deps_for([], "In breve: 26 giorni [1].", search=False), store, 2)
+
+    assert documents(events) == [MANUALE_REF]
+
+
+def test_the_text_left_out_of_the_history_stays_in_the_source_list(monkeypatch):
+    client = FakeOpenSearch()
+    store = _store(monkeypatch, client)
+
+    run_turn(deps_for(["manuale"], "Ferie [1]."), store, 1)
+
+    assert DOCUMENTS["manuale"]["content"] not in saved_messages_text(client)
+    assert saved_values(client)["sources"][0]["text"] == DOCUMENTS["manuale"]["content"]
+    assert "call `discover` again" in saved_messages_text(client)

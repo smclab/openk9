@@ -17,8 +17,8 @@
 
 """Il budget di contesto del turno conta anche la history e il prompt.
 
-L'orchestratore rilegge a ogni richiesta la history, che per un utente loggato porta il testo
-intero dei documenti dei turni prima. Un budget che riparte da zero a ogni turno lasciava arrivare
+L'orchestratore rilegge a ogni richiesta la history, che per un utente loggato porta domande e
+risposte intere dei turni prima. Un budget che riparte da zero a ogni turno lasciava arrivare
 al modello una richiesta oltre la sua finestra.
 """
 
@@ -82,7 +82,7 @@ def _request_tokens(messages) -> float:
     return chars / retrieval.TOKEN_SIZE
 
 
-def _turn(question: str, documents: list[dict], history=None):
+def _turn(question: str, documents: list[dict], history=None, answer: str = "risposta"):
     """Un turno in cui l'orchestratore delega una ricerca e poi risponde. Ritorna le richieste
     arrivate al modello, gli esiti del Discovery e la history da salvare."""
     requests, outcomes = [], []
@@ -92,7 +92,7 @@ def _turn(question: str, documents: list[dict], history=None):
         last = messages[-1].parts[-1]
         if isinstance(last, ToolReturnPart):
             outcomes.append(last.content)
-            final = {"message": "risposta", "used_document_ids": [], "status": "ok"}
+            final = {"message": answer, "used_document_ids": [], "status": "ok"}
             return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, final)])
         return ModelResponse(parts=[ToolCallPart("discover", {"question": question})])
 
@@ -111,7 +111,8 @@ def _turn(question: str, documents: list[dict], history=None):
 
 def _first_turn():
     first = [{"document_id": "doc-1", "content": "a" * _chars(20_000)}]
-    _, outcomes, history = _turn("Quali sono le ferie?", first)
+    # la history salvata tiene dei documenti solo numero e titolo: la riempie una risposta lunga
+    _, outcomes, history = _turn("Quali sono le ferie?", first, answer="a" * _chars(20_000))
     assert len(outcomes[0]["documents"]) == 1  # 20.000 token stanno nel primo turno
     return history
 
