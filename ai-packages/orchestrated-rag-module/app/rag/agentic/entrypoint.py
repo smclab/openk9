@@ -209,9 +209,12 @@ async def verification_events(turn: dict, *, deps: AgenticDeps, guard: dict):
     the answer, and takes those of the correction when it replaces the answer,
     and the ``verification`` to save with the turn.
 
-    Nothing without the Verifier, or for an answer that is not ``ok``.
+    Nothing without the Verifier, or for an answer it does not judge
+    (:func:`orchestrator.answer_to_verify`).
     """
-    if not orchestrator.verifier_enabled(deps.rag_configuration) or turn["output"].status != "ok":
+    if not orchestrator.verifier_enabled(deps.rag_configuration) or not (
+        orchestrator.answer_to_verify(turn["output"], deps)
+    ):
         return
 
     async def passes_guardrail(text: str) -> bool:

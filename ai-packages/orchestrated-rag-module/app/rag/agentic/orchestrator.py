@@ -146,6 +146,12 @@ def verifier_enabled(rag_configuration: dict) -> bool:
     )
 
 
+def answer_to_verify(output: OrchestratorOutput, deps: AgenticDeps) -> bool:
+    """Se il Verifier giudica la risposta: una risposta "ok" sempre, un "non ho trovato" se il
+    turno ha consegnato un documento che potrebbe rispondere."""
+    return output.status == "ok" or (output.status == "unanswerable" and bool(deps.delivered_ids))
+
+
 def resolve_max_parallel_subtasks(rag_configuration: dict) -> int:
     """``max_parallel_subtasks`` del jsonConfig (default 3) limitato a ``1..4``. Un valore non
     numerico usa il default: e' configurazione scritta a mano, non deve far fallire il turno."""
@@ -236,20 +242,32 @@ def _build_system_prompt(
 
 
 def repair_instructions(verdict: VerificationFailed) -> str:
-    """Rifiuto del Verifier → messaggio di riprova per l'orchestratore: cosa fare di ogni
-    affermazione non supportata, invece del solo motivo (con il quale riscriveva la stessa
-    risposta)."""
+    """Rifiuto del Verifier → messaggio di riprova per l'orchestratore: il verdetto frase per
+    frase, cioe' cosa fare di ogni frase non sostenuta dalla fonte che cita, e gli elementi
+    mancanti di un elenco, invece del solo motivo (con il quale riscriveva la stessa risposta)."""
     lines = [f"The verifier rejected your answer: {verdict.reason}"]
     if verdict.unsupported_claims:
         lines.append("Unsupported claims and how to repair them:")
         for item in verdict.unsupported_claims:
-            if item.action == "search":
+            if item.action == "cite" and item.source is not None:
+                wrong = [n for n in citations.MARKER.findall(item.claim) if int(n) != item.source]
+                instead = f" instead of {', '.join(f'[{n}]' for n in wrong)}" if wrong else ""
+                lines.append(
+                    f'- "{item.claim}": source [{item.source}] supports it: '
+                    f"cite [{item.source}]{instead}."
+                )
+            elif item.action in ("search", "cite"):
                 lines.append(
                     f'- "{item.claim}": call `discover` with a sub-question targeted at this '
                     "claim; keep it only if the new documents support it, otherwise remove it."
                 )
             else:
                 lines.append(f'- "{item.claim}": remove it from the answer.')
+    if verdict.missing_items:
+        lines.append(
+            "Items of the documents the answer leaves out: add them, each with its source number:"
+        )
+        lines.extend(f"- {item}" for item in verdict.missing_items)
     lines.append(
         "Do not repeat an unsupported claim without new supporting documents. "
         "Then return the corrected answer."

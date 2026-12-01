@@ -109,7 +109,7 @@ Fields of this module:
 | Field                   | Default | Effect |
 |-------------------------|---------|--------|
 | `max_iterations`        | none    | The request limit of each run of the orchestrator (the answer, and the correction after a rejection of the Verifier); without it there is no request limit, only the six delegations per turn |
-| `enable_verifier`       | `false` | The Verifier checks every claim of the streamed answer against the delivered documents, and the orchestrator corrects a rejected answer once (`REPLACE` and `VERIFICATION` events); off with `bypass_rag`, since there are no documents to check against |
+| `enable_verifier`       | `false` | The Verifier checks every sentence of the streamed answer against the source it cites, the lists for missing items and the "not found" answers against the delivered documents, and the orchestrator corrects a rejected answer once (`REPLACE` and `VERIFICATION` events); off with `bypass_rag`, since there are no documents to check against |
 | `parallel_discovery`    | `false` | The orchestrator can delegate independent sub-questions in parallel (`discover_many`) |
 | `max_parallel_subtasks` | `3`     | Sub-questions searched in parallel, between 1 and 4 |
 | `enable_intent_detection` | `false` | Detect the domains of the question among the domains of the tenant and filter the searches on them; skipped anyway for a tenant without domains, without domain documents or with `enable_real_time_evaluation` |

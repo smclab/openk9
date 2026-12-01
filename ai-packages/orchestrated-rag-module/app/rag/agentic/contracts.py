@@ -214,15 +214,19 @@ class VerificationOk(BaseModel):
 
 
 class UnsupportedClaim(BaseModel):
-    """Affermazione della risposta che i documenti non supportano, con l'azione per ripararla."""
+    """Frase della risposta che la fonte citata non sostiene, con l'azione per ripararla."""
 
-    claim: str = Field(..., description="The answer's claim, quoted as written")
-    action: Literal["search", "remove"] = Field(
+    claim: str = Field(..., description="The answer's sentence, quoted as written")
+    action: Literal["cite", "search", "remove"] = Field(
         ...,
         description=(
+            "cite: another delivered source supports it, give its number in `source`; "
             "search: the documents do not mention it, a further search may find it; "
             "remove: the documents contradict it, or it cannot come from documents at all"
         ),
+    )
+    source: Optional[int] = Field(
+        None, description="For cite: the number of the delivered source that supports it"
     )
 
 
@@ -235,7 +239,14 @@ class VerificationFailed(BaseModel):
     )
     unsupported_claims: list[UnsupportedClaim] = Field(
         default_factory=list,
-        description="Every claim of the answer that the documents do not support",
+        description="Every sentence of the answer that the source it cites does not support",
+    )
+    missing_items: list[str] = Field(
+        default_factory=list,
+        description=(
+            "Every item the delivered documents contain and the answer leaves out, each with "
+            "its source number, like this: malattia [3]"
+        ),
     )
 
 

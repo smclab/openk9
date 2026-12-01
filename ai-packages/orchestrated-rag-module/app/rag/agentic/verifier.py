@@ -19,16 +19,22 @@
 Verifier opzionale (Blocco 1) — gate finale sull'output dell'orchestratore.
 
 Implementato come agent LLM che valuta ``OrchestratorOutput`` e ritorna ``VerificationOk`` oppure
-``VerificationFailed(reason, unsupported_claims)``. Gira sulla risposta gia' consegnata
-(``orchestrator.verify_after_answer``, #2784): se ``VerificationFailed``, un solo altro giro
-dell'orchestratore con le istruzioni di riparazione (cercare o togliere ogni affermazione non
-supportata), consegnato come risposta sostitutiva. Attivo solo con flag ``enable_verifier``.
+``VerificationFailed(reason, unsupported_claims, missing_items)``. Gira sulla risposta gia'
+consegnata (``orchestrator.verify_after_answer``, #2784): se ``VerificationFailed``, un solo altro
+giro dell'orchestratore con le istruzioni di riparazione (cambiare numero, cercare o togliere ogni
+frase non sostenuta, aggiungere gli elementi mancanti), consegnato come risposta sostitutiva.
+Attivo solo con flag ``enable_verifier``.
 
-Il giudizio e' solo di *grounding*, sugli stessi documenti consegnati all'orchestratore
-(``deps.delivered_ids``), con il testo che ha letto (``citations.deliver``). La storia della conversazione arriva al Verifier per dare senso a
-una domanda di follow-up, e perche' ripetere quello che un turno precedente ha gia' detto non e' un
+Il Verifier controlla le citazioni (#2781): prima :func:`citation_checks` nel codice, poi una sola
+richiesta al modello che dice, frase per frase, se la sostiene la fonte citata, un'altra fonte
+consegnata o nessuna, e nelle domande a elenco quali elementi mancano. Giudica sugli stessi
+documenti consegnati all'orchestratore (``deps.delivered_ids``), con il testo che ha letto
+(``citations.deliver``). La storia della conversazione arriva al Verifier per dare senso a una
+domanda di follow-up, e perche' ripetere quello che un turno precedente ha gia' detto non e' un
 errore di grounding.
 """
+
+import re
 
 from pydantic_ai import Agent
 
@@ -45,31 +51,44 @@ from app.utils.logger import get_logger
 logger = get_logger(__name__)
 
 VERIFIER_SYSTEM_PROMPT = """You are a Verifier for a document RAG system. You are given a user
-question, a proposed answer, the source numbers the answer cites with its [n] markers, and the full
-content of the documents the answer was written from, each with its source number.
+question, a proposed answer, the source numbers the answer cites with its [n] markers, the findings
+of automatic checks on its citations, and the full content of the documents the answer was written
+from, each with its source number.
 
-Your only job is grounding: check that every substantive claim of the answer is supported by the
-documents.
+Your job is to check the citations of the answer, sentence by sentence, all in this one judgment.
 
-- A claim is supported when any of the documents states it, or when it follows directly from them
-  (counting the items of a list, adding up figures, combining two statements).
+- A sentence that ends with the marker [n] must be supported by source n: source n states it, or
+  it follows directly from source n (counting the items of a list, adding up figures, combining
+  two statements). A sentence without a marker must be supported by any of the documents.
+- When the cited source does not support a sentence but another of the documents does, the fix is
+  to change the number: report it with action "cite" and the number of that document in `source`.
 - When the documents disagree, an answer that reports the different versions is supported: that is
   the correct way to handle a conflict, not an error.
 - Judge only against the documents. Do not use your own knowledge: do not reject a date because it
   looks in the future, or a fact because you believe it is different.
-- Do not reject an answer for being incomplete. Missing details are not a grounding error.
+- An automatic finding means that the code did not find a figure or a name of the sentence in the
+  source it cites, or that the sentence cites a number that is no source. It is a hint, not a
+  verdict: check the sentence against the documents yourself.
+- When the question asks for a list (kinds, cases, items, steps), report in `missing_items` every
+  item that the documents contain and the answer leaves out, each with its source number.
+- Check also an answer that says the documents do not answer the question: when one of them does
+  answer it, report that sentence with action "remove" and, in `missing_items`, what the documents
+  say, with its source number.
 - Cited source numbers must be among the provided documents, unless an earlier answer of the
   conversation cites them.
 - The conversation so far, when given, is the context of the question: a follow-up question may
   only make sense with it. A claim that repeats what an earlier answer of the conversation says is
   supported.
 
-Return VerificationOk when every claim is supported.
+Return VerificationOk when every sentence is supported by the source it cites, no item of a list
+is missing and the answer does not deny what the documents say.
 
-Otherwise return VerificationFailed with a short `reason` and, in `unsupported_claims`, every claim
-that is not supported, quoted as written, each with an action:
+Otherwise return VerificationFailed with a short `reason`, in `unsupported_claims` every sentence
+that its source does not support, quoted as written, each with an action:
+- "cite" when another of the documents supports it, with that number in `source`;
 - "search" when the documents simply do not mention it (another search may find it);
-- "remove" when the documents contradict it, or it cannot come from documents at all."""
+- "remove" when the documents contradict it, or it cannot come from documents at all;
+and in `missing_items` the items the answer leaves out."""
 
 
 def build_verifier_agent(model) -> Agent:
@@ -109,6 +128,48 @@ def _cited_sources(deps: AgenticDeps, output: OrchestratorOutput) -> str:
     return ", ".join(f"[{n}]" for n in sorted(cited & deps.sources.keys())) or "none"
 
 
+#: Le frasi della risposta: un punto seguito da uno spazio o un a capo chiude la frase, non il
+#: punto di una cifra (1.000).
+SENTENCE_END = re.compile(r"(?<=[.!?])\s+|\n+")
+FIGURE = re.compile(r"\d+(?:[.,]\d+)*")
+WORD = re.compile(r"[^\W\d_][\w'’-]*")
+
+
+def citation_checks(deps: AgenticDeps, message: str) -> list[str]:
+    """I controlli sulle citazioni fatti nel codice, senza modello: ogni numero citato e' una fonte
+    della conversazione, e le cifre e i nomi propri di una frase (le parole maiuscole dopo la
+    prima) compaiono nel testo della fonte che cita. Una frase che non li supera arriva al giudizio
+    con la segnalazione; una fonte senza testo consegnato non si controlla."""
+    findings = []
+    for sentence in SENTENCE_END.split(message or ""):
+        numbers = [int(n) for n in citations.MARKER.findall(sentence)]
+        if not numbers:
+            continue
+        unknown = [n for n in numbers if n not in deps.sources]
+        if unknown:
+            findings.append(
+                f'"{sentence}" - ' + ", ".join(f"[{n}]" for n in unknown) + " is not a source"
+            )
+        known = [n for n in dict.fromkeys(numbers) if n in deps.sources]
+        text = "\n".join(deps.sources[n].get("text") or "" for n in known)
+        if not known or not text:
+            continue
+        body = citations.MARKER.sub("", sentence)
+        figures = [
+            f for f in FIGURE.findall(body) if not re.search(rf"(?<!\d){re.escape(f)}(?!\d)", text)
+        ]
+        names = [
+            w
+            for w in WORD.findall(body)[1:]
+            if w[0].isupper() and w.casefold() not in text.casefold()
+        ]
+        missing = list(dict.fromkeys(figures + names))
+        if missing:
+            cited = ", ".join(f"[{n}]" for n in known)
+            findings.append(f'"{sentence}" - not in source {cited}: ' + ", ".join(missing))
+    return findings
+
+
 def _render_documents(deps: AgenticDeps) -> str:
     """I documenti consegnati all'orchestratore, con il testo esatto che ha letto: il Verifier
     deve giudicare sullo stesso contesto da cui la risposta e' stata scritta, non su un estratto
@@ -123,6 +184,12 @@ def _render_documents(deps: AgenticDeps) -> str:
             f"{source.get('text') or ''}"
         )
     return "\n\n".join(lines) if lines else "(no documents available)"
+
+
+def _render_findings(findings: list[str]) -> str:
+    if not findings:
+        return "Automatic checks: none"
+    return "Automatic checks:\n" + "\n".join(f"- {finding}" for finding in findings)
 
 
 async def verify(
@@ -140,6 +207,7 @@ async def verify(
         + f"User question:\n{deps.question}\n\n"
         f"Proposed answer:\n{output.message}\n\n"
         f"Cited sources: {_cited_sources(deps, output)}\n\n"
+        f"{_render_findings(citation_checks(deps, output.message))}\n\n"
         f"Documents:\n{_render_documents(deps)}"
     )
     logger.debug(f"[verifier] verifica risposta per q={deps.question!r}")
