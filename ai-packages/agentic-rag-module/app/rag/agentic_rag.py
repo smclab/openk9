@@ -78,9 +78,9 @@ MAX_CITATION_QUOTES = 2
 # source goes out as a DOCUMENT: a client that does not render the markers
 # would show them as text.
 #
-# The markers: the model numbers its sources and writes [2] at the end of each sentence
-# taken from source 2, which is what lets the answer carry only the documents
-# it actually used and say which part came from where. The marker is NOT
+# The markers: the model numbers its sources and writes [2] at the end of
+# each sentence taken from source 2, which is what lets the answer carry only
+# the documents it actually used and say which part came from where. The marker is NOT
 # suppressed - it travels to the client as answer text, and the ordinal on the
 # DOCUMENT event carries the mapping a client needs to render it as a
 # footnote. Nothing to suppress means no streaming filter, and a marker a
@@ -97,10 +97,11 @@ CITATION_MARKERS_INSTRUCTION = (
     "rather than took from a source."
 )
 
-# The quotes, asked for together with the markers. They answer a different question from the markers: the marker says where a
-# sentence came from, the quote says the sentence is really in there, and
-# only the quote refuses prose the source does not state. They cost a tail,
-# and with it the streaming filter.
+# The quotes, asked for together with the markers. They answer a different
+# question from the markers: the marker says where a sentence came from, the
+# quote says the sentence is really in there, and only the quote refuses prose
+# the source does not state. They cost a tail, and with it the streaming
+# filter.
 #
 # Quotes are keyed by ORDINAL, not document_id: the model is already writing
 # those numbers, and it sidesteps the int-vs-str document_id mismatch that
