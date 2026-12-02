@@ -166,10 +166,13 @@ class OrchestratorOutput(BaseModel):
         }
 
 
+# Output dell'orchestratore con ``retrieve_citations`` attivo: la risposta porta i marcatori
+# ``[n]``. Chiesti solo nel prompt, il modello li scriveva di rado (0 risposte su 10 con
+# gpt-4.1-mini, 9 su 10 chiedendoli anche nella descrizione del campo). La nota sta in un
+# commento perche' pydantic-ai manda la docstring al modello come descrizione dello strumento
+# di output: qui, al posto di quella di OrchestratorOutput, toglieva i marcatori.
 class MarkedOrchestratorOutput(OrchestratorOutput):
-    """Output dell'orchestratore con ``retrieve_citations`` attivo: la risposta porta i marcatori
-    ``[n]``. Chiesti solo nel prompt, il modello li scriveva di rado (0 risposte su 10 con
-    gpt-4.1-mini, 9 su 10 chiedendoli anche nella descrizione del campo)."""
+    """Output finale dell'orchestratore (output_type dell'Agent)."""
 
     message: str = Field(
         description=(

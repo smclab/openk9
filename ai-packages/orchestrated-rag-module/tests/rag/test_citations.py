@@ -198,6 +198,28 @@ def test_the_answer_field_follows_the_flag(retrieve_citations):
     assert ("square brackets" in message.get("description", "")) is retrieve_citations
 
 
+def _output_tool_description(retrieve_citations):
+    """The description of the output tool the model receives, as pydantic-ai builds it."""
+    seen = []
+
+    def model(messages, info: AgentInfo) -> ModelResponse:
+        seen.append(info.output_tools[0].description)
+        args = {"status": "ok", "message": "m", "used_document_ids": []}
+        return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, args)])
+
+    deps = _deps(llm_configuration={"retrieve_citations": retrieve_citations})
+    agent = orchestrator._orchestrator_for(deps, model=FunctionModel(model))
+    asyncio.run(agent.run("domanda", deps=deps))
+    return seen[0]
+
+
+def test_the_output_tool_tells_the_model_the_same_with_and_without_the_flag():
+    """pydantic-ai sends the docstring of the output type as the description of
+    its tool: a note for developers there reached the model, and with the flag on
+    the markers went from 7 answers out of 10 to none."""
+    assert _output_tool_description(True) == _output_tool_description(False)
+
+
 # --------------------------------------------------------------------------- #
 # Which sources the answer cites                                               #
 # --------------------------------------------------------------------------- #
