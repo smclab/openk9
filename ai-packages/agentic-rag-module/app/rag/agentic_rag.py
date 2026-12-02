@@ -131,10 +131,11 @@ CITATION_MARKERS_INSTRUCTION = (
     "rather than took from a source."
 )
 
-# The quotes, asked for together with the markers. They answer a different question from the markers: the marker says where a
-# sentence came from, the quote says the sentence is really in there, and
-# only the quote refuses prose the source does not state. They cost a tail,
-# and with it the streaming filter.
+# The quotes, asked for together with the markers. They answer a different
+# question from the markers: the marker says where a sentence came from, the
+# quote says the sentence is really in there, and only the quote refuses prose
+# the source does not state. They cost a tail, and with it the streaming
+# filter.
 #
 # Quotes are keyed by ORDINAL, not document_id: the model is already writing
 # those numbers, and it sidesteps the int-vs-str document_id mismatch that
