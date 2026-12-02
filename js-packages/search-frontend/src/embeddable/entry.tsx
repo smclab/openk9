@@ -37,8 +37,10 @@ export class OpenK9 {
   readonly client;
   private root;
   private queryClient;
+  private queryAnalysisWarned = false;
 
   constructor(configuration: Partial<Configuration> = {}) {
+    this.warnIfQueryAnalysis(configuration);
     this.configuration = { ...defaultConfiguration, ...configuration };
     this.root = ReactDOM.createRoot(this.getRootElement());
     this.queryClient = new QueryClient({
@@ -73,6 +75,26 @@ export class OpenK9 {
    * also accepts a function that produces an object with fields to update
    */
   updateConfiguration: ConfigurationUpdateFunction = (configuration) => {
+    // a function receives the whole configuration, defaults included:
+    // only an object tells that the site set useQueryAnalysis
+    if (typeof configuration !== "function") {
+      this.warnIfQueryAnalysis(configuration);
+    }
+    this.applyConfiguration(configuration);
+  };
+
+  private warnIfQueryAnalysis(configuration: Partial<Configuration>) {
+    if (!this.queryAnalysisWarned && configuration.useQueryAnalysis === true) {
+      this.queryAnalysisWarned = true;
+      console.warn(
+        "OpenK9: useQueryAnalysis is deprecated and the Query Analysis will be removed. " +
+          "Use autocompleteEnabled with an Autocomplete associated to the bucket.",
+      );
+    }
+  }
+
+  // the updates of the ui itself carry the whole configuration, defaults included
+  private applyConfiguration: ConfigurationUpdateFunction = (configuration) => {
     if (typeof configuration === "function") {
       this.configuration = {
         ...this.configuration,
@@ -98,7 +120,7 @@ export class OpenK9 {
                   >
                     <Main
                       configuration={this.configuration}
-                      onConfigurationChange={this.updateConfiguration}
+                      onConfigurationChange={this.applyConfiguration}
                       onQueryStateChange={this.onQueryStateChange}
                     />
                   </IncludeObscuredContext.Provider>
@@ -514,6 +536,10 @@ export type Configuration = {
   skeletonFiltersCustom: React.ReactNode | null;
   skeletonSuggestionCustom: React.ReactNode | null;
   sort: Array<RestApi.SortField>;
+  /**
+   * @deprecated It colours the Query Analysis tokens, which will be removed:
+   * use `autocompleteEnabled` with an Autocomplete associated to the bucket.
+   */
   showSyntax: boolean;
   styledSkeletonResults:
     | { background?: string | undefined | null }
@@ -521,6 +547,10 @@ export type Configuration = {
     | undefined;
   tenant: string | null;
   token: string | null;
+  /**
+   * @deprecated The Query Analysis will be removed: use `autocompleteEnabled`
+   * with an Autocomplete associated to the bucket.
+   */
   useQueryAnalysis: boolean;
   useOAuth2: boolean;
   /** start the OIDC login on load instead of waiting for the Login button */

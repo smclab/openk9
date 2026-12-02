@@ -20,6 +20,7 @@ import React from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { Table } from "../../components/Table/Table";
 import { useDeleteQueryAnalysisMutation, useQueryAnalysesQuery } from "../../graphql-generated";
+import { QueryAnalysisDeprecation } from "./QueryAnalysisDeprecation";
 
 export function QueryAnalyses() {
   const queryAnalysesQuery = useQueryAnalysesQuery();
@@ -52,6 +53,7 @@ export function QueryAnalyses() {
 
   return (
     <Container maxWidth="xl">
+      <QueryAnalysisDeprecation />
       <Box display="flex" justifyContent="space-between" alignItems="center">
         <Box sx={{ width: "50%", ml: 2 }}>
           <Typography component="h1" variant="h1" fontWeight="600">

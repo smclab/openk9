@@ -40,6 +40,7 @@ import {
 } from "../../graphql-generated";
 import { useConfirmModal } from "../../utils/useConfirmModal";
 import Recap, { mappingCardRecap } from "@pages/Recap/SaveRecap";
+import { QueryAnalysisDeprecation } from "../QueryAnalyses/QueryAnalysisDeprecation";
 
 export function SaveAnnotator({ setExtraFab }: { setExtraFab: (fab: React.ReactNode | null) => void }) {
   const { annotatorId = "new", view } = useParams();
@@ -203,6 +204,7 @@ export function SaveAnnotator({ setExtraFab }: { setExtraFab: (fab: React.ReactN
   return (
     <ContainerFluid>
       <>
+        <QueryAnalysisDeprecation />
         <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "center", mb: 2 }}>
           <TitleEntity
             nameEntity="Annotator"

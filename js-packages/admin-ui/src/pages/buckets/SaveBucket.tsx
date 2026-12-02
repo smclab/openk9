@@ -533,6 +533,7 @@ export function SaveBucket({ setExtraFab }: { setExtraFab: (fab: React.ReactNode
                       />
                       <AutocompleteDropdown
                         label="Query analysis"
+                        description="Deprecated: Query Analysis will be removed in a future release. Use Autocompletes and Autocorrections instead."
                         onChange={(val) => form.inputProps("queryAnalysisId").onChange({ id: val.id, name: val.name })}
                         value={
                           !form?.inputProps("queryAnalysisId")?.value?.id

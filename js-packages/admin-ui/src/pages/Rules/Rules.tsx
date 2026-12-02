@@ -19,6 +19,7 @@ import ReactFlow, { Background, Controls, Edge, MiniMap, Node, applyNodeChanges 
 import { useRulesQuery } from "../../graphql-generated";
 import NodeGraphRule from "./Function/NodeGraphRule";
 import NodeGraphRuleDouble from "./Function/NodeGraphRuleDouble";
+import { QueryAnalysisDeprecation } from "../QueryAnalyses/QueryAnalysisDeprecation";
 
 const nodeTypes = {
   custom: NodeGraphRule,
@@ -173,7 +174,12 @@ export function Rules() {
     }
   });
 
-  return <BuildGraph node={elements} edgesValue={edges} />;
+  return (
+    <React.Fragment>
+      <QueryAnalysisDeprecation />
+      <BuildGraph node={elements} edgesValue={edges} />
+    </React.Fragment>
+  );
 }
 
 function recoveryValue({

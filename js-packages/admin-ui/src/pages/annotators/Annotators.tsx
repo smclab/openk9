@@ -20,6 +20,7 @@ import { Box, Button, Container, Typography } from "@mui/material";
 import React from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useAnnotatorsQuery, useDeleteAnnotatosMutation } from "../../graphql-generated";
+import { QueryAnalysisDeprecation } from "../QueryAnalyses/QueryAnalysisDeprecation";
 
 export function Annotators() {
   const annotatorsQuery = useAnnotatorsQuery();
@@ -53,6 +54,7 @@ export function Annotators() {
 
   return (
     <Container maxWidth="xl">
+      <QueryAnalysisDeprecation />
       <Box display="flex" justifyContent="space-between" alignItems="center">
         <Box sx={{ width: "50%", ml: 2 }}>
           <Typography component="h1" variant="h1" fontWeight="600">

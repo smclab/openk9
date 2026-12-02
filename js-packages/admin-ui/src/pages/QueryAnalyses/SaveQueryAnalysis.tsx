@@ -42,6 +42,7 @@ import {
 import { AssociatedUnassociated, formatQueryToBE, formatQueryToFE } from "../../utils";
 import { useConfirmModal } from "../../utils/useConfirmModal";
 import Recap, { mappingCardRecap } from "@pages/Recap/SaveRecap";
+import { QueryAnalysisDeprecation } from "./QueryAnalysisDeprecation";
 
 type ReturnQueryAnalysis = {
   annotators: AssociatedUnassociated;
@@ -231,6 +232,7 @@ export function SaveQueryAnalysis({ setExtraFab }: { setExtraFab: (fab: React.Re
 
   return (
     <>
+      <QueryAnalysisDeprecation />
       <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "center", mb: 2 }}>
         <TitleEntity
           nameEntity="Query Analysis"
