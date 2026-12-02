@@ -52,9 +52,10 @@ class Conversation:
     """One chat of a logged-in user: a RagGraph per turn, as the server
     builds it per request, over the same checkpointer and thread."""
 
-    def __init__(self):
+    def __init__(self, retrieve_citations=False):
         self.checkpointer = InMemorySaver()
         self.sequence_number = 0
+        self.retrieve_citations = retrieve_citations
 
     def _rag(self, classification):
         rag = RagGraph.__new__(RagGraph)
@@ -66,7 +67,7 @@ class Conversation:
         rag.configuration = {}
         rag.output_guardrail = {}
         rag.output_guardrail_type = 0
-        rag.retrieve_citations = False
+        rag.retrieve_citations = self.retrieve_citations
         rag.answer_only_with_context = True
         rag.reformulate = True
         rag.config = {"configurable": {"thread_id": "chat"}}
@@ -210,7 +211,8 @@ def test_each_turn_keeps_the_query_the_user_wrote(turn):
 
 
 def test_a_direct_answer_after_one_with_sources_carries_no_sources():
-    chat = Conversation()
+    # The flag on, so that the turn with sources sends SOURCES as well.
+    chat = Conversation(retrieve_citations=True)
     events = chat.stream(NEW_QUERY)
     assert {"SOURCES", "DOCUMENT"} <= set(_types(events))
 
