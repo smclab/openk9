@@ -2245,11 +2245,6 @@ class RagGraph:
             state.citations, state.citation_ordinals = self._parse_citations(
                 llm_response, ordinals, quotes_tail, source_text
             )
-        elif not self.retrieve_citations:
-            # Cleared, not just left unset: the checkpoint keeps the values of
-            # the previous turn, and those would still filter the sources of
-            # this one if the flag was on when the chat started.
-            state.citations, state.citation_ordinals = None, None
 
         state.response = llm_response
 

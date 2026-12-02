@@ -181,17 +181,3 @@ def test_flag_off_a_marker_written_anyway_does_not_filter_the_sources():
     assert state.response == "Copre i vetri [1]."
     assert state.citations is None
     assert state.citation_ordinals is None
-
-
-def test_flag_off_clears_the_citations_of_the_previous_turn():
-    """The checkpoint carries the values of the previous turn: if the flag was
-    on when the chat started, they would filter the sources of this one."""
-    graph = _graph(retrieve_citations=False, answer="Risposta.")
-    state = _state()
-    state.citations = {"doc-1": ["copre la rottura dei vetri"]}
-    state.citation_ordinals = {1: "doc-1"}
-
-    state = graph.llm_response_node(state)
-
-    assert state.citations is None
-    assert state.citation_ordinals is None
