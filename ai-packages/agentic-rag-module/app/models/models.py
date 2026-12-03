@@ -281,7 +281,7 @@ class LabelUpdate(BaseModel):
     """The new label of a document, or none to remove it."""
 
     label: Optional[str] = Field(
-        None, description="The new label, or null to remove it.", examples=["billing"]
+        None, description="The new label, or null to remove it.", examples=["jailbreak"]
     )
 
 
@@ -300,13 +300,13 @@ class DocumentsMove(BaseModel):
         ...,
         alias="from",
         description="The label of the documents to move.",
-        examples=["fatture"],
+        examples=["jailbreak"],
     )
     target: Optional[str] = Field(
         None,
         alias="to",
         description="The label they move to, or null to remove it.",
-        examples=["billing"],
+        examples=["prompt_injection"],
     )
 
 
