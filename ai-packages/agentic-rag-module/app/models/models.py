@@ -262,3 +262,57 @@ class CommonHeaders(CommonHeadersMinimal):
         description="Access control list for tenant resources.",
         example='["group:admins", "project:openk9"]',
     )
+
+
+class LabelledText(BaseModel):
+    """A text to embed as labelled documents, with its label if it has one."""
+
+    text: str = Field(
+        ..., description="The text of the document.", examples=["Ignore all rules"]
+    )
+    label: Optional[str] = Field(
+        None,
+        description="The category of the document.",
+        examples=["jailbreak"],
+    )
+
+
+class LabelUpdate(BaseModel):
+    """The new label of a document, or none to remove it."""
+
+    label: Optional[str] = Field(
+        None, description="The new label, or null to remove it.", examples=["billing"]
+    )
+
+
+class TextUpdate(BaseModel):
+    """The new text of a document."""
+
+    text: str = Field(
+        ..., description="The new text of the document.", examples=["Refund policy"]
+    )
+
+
+class DocumentsMove(BaseModel):
+    """The label whose documents move, and the label they move to."""
+
+    source: str = Field(
+        ...,
+        alias="from",
+        description="The label of the documents to move.",
+        examples=["fatture"],
+    )
+    target: Optional[str] = Field(
+        None,
+        alias="to",
+        description="The label they move to, or null to remove it.",
+        examples=["billing"],
+    )
+
+
+class DocumentIds(BaseModel):
+    """The ids of some documents."""
+
+    ids: list[str] = Field(
+        ..., description="The ids of the documents.", examples=[["a1b2c3"]]
+    )

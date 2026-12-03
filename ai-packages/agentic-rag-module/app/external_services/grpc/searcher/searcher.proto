@@ -269,6 +269,13 @@ message GetRAGConfigurationsResponse{
   .google.protobuf.Struct jsonConfig = 8;
   bool enableConversationTitle = 9;
   repeated int32 range = 10;
+  // The guardrail categories of the tenant.
+  repeated GuardrailCategory guardrailCategories = 11;
+}
+
+message GuardrailCategory {
+  string name = 1;
+  string description = 2;
 }
 
 message GetEmbeddingModelConfigurationsResponse {

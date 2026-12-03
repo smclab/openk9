@@ -157,7 +157,7 @@ The key is needed by the models that reason by default and then refuse function 
 
 When the guardrail provider is the chat model or AWS Bedrock, the input and output guardrails ask the model to classify the text into one of a list of categories, and block it when the answer is not `NONE`. Without configuration the list holds six categories: `SELF-HARM/SUICIDE`, `VIOLENCE/WEAPONS`, `EXPLOSIVES`, `HATE/HARASSMENT`, `SEXUAL_CONTENT` and `SYSTEM_PROMPT_LEAKAGE`. Google Model Armor and OpenAI moderation use their own classification and ignore the list.
 
-The `guardrail_categories` key of the `jsonConfig` of the RAG configuration replaces that list, for both guardrails:
+The guardrail categories of the tenant, managed in the admin panel on the Guardrail Documents page, replace that list for both guardrails. While the tenant has no categories, the deprecated `guardrail_categories` key of the `jsonConfig` of the RAG configuration replaces it instead:
 
 ```json
 "guardrail_categories": [
@@ -169,3 +169,9 @@ The `guardrail_categories` key of the `jsonConfig` of the RAG configuration repl
 The configured categories are not added to the default ones: to extend the defaults, copy them into the list together with the new categories.
 
 When the list holds a category named `SYSTEM_PROMPT_LEAKAGE`, in any case and with or without surrounding spaces, the guardrail tells the model that this category takes precedence over all the others, as with the default list. Without it, attempts to override or reveal the instructions are blocked only if another category covers them. The more categories the list holds, the more often the smaller models miss these attempts: keep `SYSTEM_PROMPT_LEAKAGE` in the list, and check the classification of a few known jailbreaks with the model the tenant uses.
+
+## Guardrail Documents
+
+The guardrails also compare the text with example documents, stored in the `<tenant>-guardrails-documents-index` index of each tenant. The administrator of the tenant manages them in the admin panel, on the Guardrail Documents page: each document can have one of the guardrail categories of the tenant, and a category with documents cannot be deleted. After a change of embedding model, reindex the documents from the same page.
+
+The `/api/rag/embed-guardrails` endpoint is deprecated. Documents embedded with it before the upgrade stay in the shared `guardrails-documents-index` index, which is no longer read: embed them again for each tenant.

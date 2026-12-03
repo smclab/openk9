@@ -97,6 +97,11 @@ def query_parser(
     )
 
 
+def _named_entries(entries):
+    """Guardrail categories of the tenant, as name/description."""
+    return [{"name": entry.name, "description": entry.description} for entry in entries]
+
+
 def get_rag_configuration(grpc_host, tenant_id, rag_type):
     """
     Retrieve RAG (Retrieval-Augmented Generation) configuration from gRPC service.
@@ -234,7 +239,9 @@ def get_rag_configuration(grpc_host, tenant_id, rag_type):
 
         domain_threshold = json_config.get("domain_threshold", 0.7)
 
-        guardrail_categories = json_config.get("guardrail_categories", [])
+        guardrail_categories = _named_entries(
+            response.guardrailCategories
+        ) or json_config.get("guardrail_categories", [])
 
         input_guardrail = {
             "enable_input_guardrail": enable_input_guardrail,
