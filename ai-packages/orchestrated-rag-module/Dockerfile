@@ -57,13 +57,13 @@ COPY --from=test /tmp/tests.passed /tmp/tests.passed
 
 EXPOSE 5000
 
-# arize-phoenix writes its working dir to $HOME/.phoenix, and libs that resolve
-# the user (getpwuid) crash if uid 1001 has no /etc/passwd entry. Register the
-# user, point HOME at the writable WORKDIR and set USER explicitly.
+# Libs that resolve the user (getpwuid) crash if uid 1001 has no /etc/passwd
+# entry. Register the user, point HOME at the writable WORKDIR and set USER
+# explicitly.
 RUN useradd -m -u 1001 -g 0 orchestrated-rag-module
 ENV HOME=/orchestrated-rag-module
 ENV USER=orchestrated-rag-module
-RUN mkdir -p /orchestrated-rag-module/.phoenix && chown -R 1001:0 /orchestrated-rag-module && chmod -R g=u /orchestrated-rag-module
+RUN chown -R 1001:0 /orchestrated-rag-module && chmod -R g=u /orchestrated-rag-module
 
 USER 1001
 
