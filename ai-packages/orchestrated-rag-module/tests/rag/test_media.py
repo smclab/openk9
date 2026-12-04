@@ -406,7 +406,7 @@ def test_the_image_of_the_request_reaches_the_deps(monkeypatch):
             timestamp=None,
             chat_sequence_number=1,
             rag_configuration={},
-            llm_configuration={},
+            llm_configuration={"retrieve_type": "KNN"},
             guardrails_configuration={},
             opensearch_host="http://os",
             grpc_host_embedding="em:9000",

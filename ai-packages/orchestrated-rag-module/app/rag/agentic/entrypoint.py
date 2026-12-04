@@ -554,6 +554,29 @@ async def get_agentic_rag(
                 ),
             )
 
+        # Every search of the turn carries the image, and the core refuses it on a bucket
+        # that does not search with KNN. The check comes before the orchestrator, because
+        # the Discovery does not see the image and may end the turn without any search.
+        # With bypass_rag only an image alone is searched.
+        retrieve_type = deps.retrieve_top_k_args()["retrieve_type"]
+        searches_image = bool(media) and (
+            is_blank_query(search_text) or not rag_configuration.get("bypass_rag")
+        )
+        if searches_image and retrieve_type != retrieval.MEDIA_TOKEN_TYPE:
+            logger.warning(
+                f"[request] image refused: retrieve_type={retrieve_type} is not "
+                f"{retrieval.MEDIA_TOKEN_TYPE} {context}"
+            )
+            outcome = "ERROR"
+            yield json.dumps(
+                {
+                    "chunk": UNEXPECTED_ERROR_MESSAGE,
+                    "type": "ERROR",
+                    "message": retrieval.MEDIA_NEEDS_VECTOR_SEARCH_MESSAGE,
+                }
+            )
+            return
+
         # A logged user keeps the chat on OpenSearch; for an anonymous one the
         # client sends the history with every request.
         store = (

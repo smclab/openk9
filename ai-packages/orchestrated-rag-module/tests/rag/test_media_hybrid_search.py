@@ -14,31 +14,33 @@
 # You should have received a copy of the GNU Affero General Public License
 # along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #
-"""A question with an image on a bucket with hybrid search (#2771).
+"""A question with an image on a bucket that does not search with KNN.
 
-The core searches an image only on a KNN token (#2267, #2333): the datasource refuses any other
-with INVALID_ARGUMENT, and the gRPC client of the module turns the refusal into a 400. The user
-gets a message they can understand in the ``message`` field of the ERROR event, while the
-technical reason of the core stays in the log.
+The core searches an image only on a KNN token, and refuses it on any other. The turn checks
+the bucket before the orchestrator: the Discovery does not see the image and may end the turn
+without any search, so the refusal of the core cannot be what tells the user. The user gets a
+message they can understand in the ``message`` field of the ERROR event.
 """
 
 import asyncio
 import json
-import logging
 from unittest.mock import MagicMock, patch
 
 import grpc
 import pytest
 from fastapi import HTTPException
-from pydantic_ai.messages import ModelResponse, ToolCallPart
-from pydantic_ai.models.function import AgentInfo, DeltaToolCall, FunctionModel
+from pydantic_ai.messages import ModelResponse, TextPart
+from pydantic_ai.models.function import AgentInfo, FunctionModel
 
 from app.models import models
 from app.rag.agentic import entrypoint, guardrails, intent, retrieval
 
 IMAGE = models.Media(data="aVZCT1J3MEtHZ28=", contentType="image/png")
-#: the reason the datasource gives, as written by QueryMediaValidator of the core
-CORE_DETAIL = "media is only supported on KNN tokens, got tokenType=HYBRID"
+IMAGE_REFUSED = {
+    "chunk": entrypoint.UNEXPECTED_ERROR_MESSAGE,
+    "type": "ERROR",
+    "message": retrieval.MEDIA_NEEDS_VECTOR_SEARCH_MESSAGE,
+}
 
 
 class _RpcError(grpc.RpcError):
@@ -62,18 +64,27 @@ def _refused_by_the_datasource(details):
     return stub, channel, _RpcError(grpc.StatusCode.INVALID_ARGUMENT, details)
 
 
-def _discovery(messages, info: AgentInfo) -> ModelResponse:
-    """The Discovery searches the question."""
-    return ModelResponse(parts=[ToolCallPart("retriever", {"question": "cosa mostra?"})])
+def _answer(messages, info: AgentInfo) -> ModelResponse:
+    """A model that answers without any search, as the Discovery can do with an image."""
+    return ModelResponse(parts=[TextPart("Non ci sono informazioni sulla foto.")])
 
 
-async def _orchestrator(messages, info: AgentInfo):
-    """The orchestrator, which streams, delegates the question to the Discovery."""
-    yield {0: DeltaToolCall(name="discover", json_args='{"question": "cosa mostra?"}')}
+async def _stream_answer(messages, info: AgentInfo):
+    yield "Non ci sono informazioni sulla foto."
 
 
-def _turn(monkeypatch, *, search_text, retrieve_type="HYBRID"):
-    """The events of a whole turn whose searches reach a datasource that refuses the image."""
+def _turn(monkeypatch, *, search_text, retrieve_type, rag_configuration=None):
+    """The events of a whole turn with an image, and the QueryParser calls it made."""
+    model_calls = []
+
+    def answer(messages, info):
+        model_calls.append(info)
+        return _answer(messages, info)
+
+    async def stream_answer(messages, info):
+        model_calls.append(info)
+        async for chunk in _stream_answer(messages, info):
+            yield chunk
 
     async def safe(**_):
         return guardrails.SAFE
@@ -84,7 +95,7 @@ def _turn(monkeypatch, *, search_text, retrieve_type="HYBRID"):
     monkeypatch.setattr(guardrails, "input_guardrail", safe)
     monkeypatch.setattr(intent, "detect_domains", no_domains)
     monkeypatch.setattr(
-        entrypoint, "build_model",lambda _: FunctionModel(_discovery, stream_function=_orchestrator)
+        entrypoint, "build_model", lambda _: FunctionModel(answer, stream_function=stream_answer)
     )
     monkeypatch.setattr(retrieval, "get_opensearch_client", lambda host: MagicMock())
 
@@ -111,7 +122,7 @@ def _turn(monkeypatch, *, search_text, retrieve_type="HYBRID"):
                 chat_history=None,
                 timestamp=None,
                 chat_sequence_number=1,
-                rag_configuration={},
+                rag_configuration=rag_configuration or {},
                 llm_configuration={"retrieve_type": retrieve_type, "context_window": 100_000},
                 guardrails_configuration={},
                 opensearch_host="http://os",
@@ -121,30 +132,56 @@ def _turn(monkeypatch, *, search_text, retrieve_type="HYBRID"):
             )
         ]
 
-    stub, channel, error = _refused_by_the_datasource(CORE_DETAIL)
+    stub, channel, error = _refused_by_the_datasource("not expected")
     with stub as mock_stub, channel:
         mock_stub.return_value.QueryParser.side_effect = error
         events = asyncio.run(collect())
-    return events, mock_stub.return_value.QueryParser
+    return events, mock_stub.return_value.QueryParser, model_calls
 
 
+@pytest.mark.parametrize("retrieve_type", ["HYBRID", "TEXT"])
 @pytest.mark.parametrize("search_text", ["", "cosa mostra questa foto?"], ids=["alone", "text"])
-def test_the_user_understands_why_the_image_is_refused(monkeypatch, caplog, search_text):
-    with caplog.at_level(logging.INFO, logger="app"):
-        events, query_parser = _turn(monkeypatch, search_text=search_text)
+def test_the_user_understands_why_the_image_is_refused(monkeypatch, search_text, retrieve_type):
+    events, query_parser, model_calls = _turn(
+        monkeypatch, search_text=search_text, retrieve_type=retrieve_type
+    )
 
-    # the image reached the datasource on the hybrid token of the bucket
+    # the turn ends before the models and the core, whatever the Discovery would choose
+    assert events == [IMAGE_REFUSED]
+    assert not model_calls
+    query_parser.assert_not_called()
+
+
+def test_an_image_alone_is_refused_also_with_bypass_rag(monkeypatch):
+    # an image alone is searched even when the orchestrator has no tools
+    events, query_parser, _ = _turn(
+        monkeypatch, search_text="", retrieve_type="HYBRID", rag_configuration={"bypass_rag": True}
+    )
+
+    assert events == [IMAGE_REFUSED]
+    query_parser.assert_not_called()
+
+
+def test_bypass_rag_answers_a_question_with_an_image(monkeypatch):
+    # with bypass_rag a question with text is never searched, so the bucket does not matter
+    events, query_parser, model_calls = _turn(
+        monkeypatch,
+        search_text="cosa mostra questa foto?",
+        retrieve_type="HYBRID",
+        rag_configuration={"bypass_rag": True},
+    )
+
+    assert IMAGE_REFUSED not in events
+    assert model_calls
+    query_parser.assert_not_called()
+
+
+def test_a_knn_bucket_searches_the_image(monkeypatch):
+    _, query_parser, _ = _turn(monkeypatch, search_text="", retrieve_type="KNN")
+
     token = query_parser.call_args.args[0].searchQuery[0]
-    assert token.tokenType == "HYBRID"
+    assert token.tokenType == "KNN"
     assert token.HasField("media")
-
-    assert events[-1] == {
-        "chunk": entrypoint.UNEXPECTED_ERROR_MESSAGE,
-        "type": "ERROR",
-        "message": retrieval.MEDIA_NEEDS_VECTOR_SEARCH_MESSAGE,
-    }
-    assert CORE_DETAIL not in json.dumps(events)
-    assert CORE_DETAIL in caplog.text
 
 
 def test_another_refusal_of_the_image_keeps_the_reason_of_the_core(monkeypatch):

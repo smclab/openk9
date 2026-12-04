@@ -28,8 +28,6 @@ which is what makes the agents testable without OpenSearch.
 import logging
 from typing import Optional
 
-from fastapi import HTTPException, status
-
 from app.external_services.grpc.grpc_client import query_parser
 from app.rag.chunk_window import get_context_window_merged
 from app.utils.embedding import query_embedding
@@ -45,10 +43,9 @@ VECTORIAL_RETRIEVE_TYPES = ["KNN", "HYBRID"]
 #: Characters of ``rawContent`` that a chunk without text, as an image chunk, brings to the
 #: model in place of its own: ``rawContent`` is the whole document.
 MEDIA_CHUNK_TEXT_CHARS = 2000
-#: The only token type the core searches an image on (#2267, #2333).
+#: The only token type the core searches an image on: it refuses an image on any other.
 MEDIA_TOKEN_TYPE = "KNN"
-#: The reason the user reads when the core refuses an image on a token that is not KNN, in place
-#: of the technical one of the core, which stays in the log (#2771).
+#: The reason the user reads when the turn has an image and the bucket does not search with KNN.
 MEDIA_NEEDS_VECTOR_SEARCH_MESSAGE = (
     "Searching with an image is not available for these documents: "
     "ask the question without the image."
@@ -166,12 +163,11 @@ def retrieve_documents(
         a filter token (#1883).
     :param filter_tokens: The filters of the search query of the request, added
         as they are.
-    :param media: The image of the request (#2500): it goes on the query token.
-        The core searches an image only on a KNN token, that is on a bucket with
-        vector search, where it searches the image and the text together, or the
-        image alone when there is no text. On any other token, as with hybrid
-        search, the core refuses the query: the 400 that follows carries
-        :data:`MEDIA_NEEDS_VECTOR_SEARCH_MESSAGE` (#2771).
+    :param media: The image of the request (#2500): it goes on the query token,
+        which searches the image and the text together, or the image alone
+        when there is no text. The core searches an image only on a
+        :data:`MEDIA_TOKEN_TYPE` token: the turn checks the bucket before
+        any search.
     :param score_threshold: The share of the best score a hit must reach
         (#2274); ``None`` or ``0`` keeps every hit.
 
@@ -203,33 +199,20 @@ def retrieve_documents(
             _filter_token("DATASOURCE", "", [str(id_) for id_ in datasource_ids])
         )
 
-    try:
-        query_data = query_parser(
-            search_query=parsed_query,
-            range_values=range_values,
-            after_key=after_key,
-            suggest_keyword=suggest_keyword,
-            suggestion_category_id=suggestion_category_id,
-            tenant_id=tenant_id,
-            jwt=jwt,
-            extra=extra or {},
-            sort=sort,
-            sort_after_key=sort_after_key,
-            language=language,
-            grpc_host=grpc_host,
-        )
-    except HTTPException as e:
-        # query_parser has logged the reason of the core; the user gets one they can act on
-        image_off_knn = any(
-            token.get("media") and token.get("tokenType") != MEDIA_TOKEN_TYPE
-            for token in parsed_query
-        )
-        if e.status_code == status.HTTP_400_BAD_REQUEST and image_off_knn:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=MEDIA_NEEDS_VECTOR_SEARCH_MESSAGE,
-            ) from e
-        raise
+    query_data = query_parser(
+        search_query=parsed_query,
+        range_values=range_values,
+        after_key=after_key,
+        suggest_keyword=suggest_keyword,
+        suggestion_category_id=suggestion_category_id,
+        tenant_id=tenant_id,
+        jwt=jwt,
+        extra=extra or {},
+        sort=sort,
+        sort_after_key=sort_after_key,
+        language=language,
+        grpc_host=grpc_host,
+    )
 
     os_query = query_data["query"]
     index_name = list(query_data["index_name"])

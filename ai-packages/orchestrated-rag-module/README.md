@@ -48,10 +48,11 @@ turn carries the image, with the text when there is one. An image alone skips
 the input guardrail, the intent detection and the orchestrator, and the answer
 sums up the text of the documents found.
 
-On a bucket with hybrid or text search the core does not search images, and
-refuses the query: the turn ends with an `ERROR` event whose `message` asks to
-ask the question without the image. The technical reason of the core stays in
-the log of the module.
+On a bucket with hybrid or text search the core does not search images. The
+module checks the bucket before the turn starts: the turn ends at once with an
+`ERROR` event whose `message` asks to ask the question without the image. With
+`bypass_rag` a question with text is never searched, so it is answered on any
+bucket.
 
 ## SSE events
 
