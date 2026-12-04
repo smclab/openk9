@@ -15,7 +15,7 @@
 # along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #
 
-"""The rerank flag of the RAG configuration (#2770).
+"""The rerank flag of the RAG configuration.
 
 The URL of the reranker never reached the module, so with the flag on the
 search failed. The reranker is gone: the flag is ignored, and a warning says so

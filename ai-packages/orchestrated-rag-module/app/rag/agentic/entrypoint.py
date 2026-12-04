@@ -510,7 +510,7 @@ async def get_agentic_rag(
             yield json.dumps({"chunk": MODEL_WITHOUT_TOOLS_MESSAGE, "type": "ERROR"})
             return
         if rag_configuration.get("rerank"):
-            # The module has no reranker (#2770): the flag stays in the RAG
+            # The module has no reranker: the flag stays in the RAG
             # configuration of the core, and is ignored. Once per turn, not per search.
             logger.warning(
                 f"[retrieval] rerank is on in the RAG configuration but this module does "
