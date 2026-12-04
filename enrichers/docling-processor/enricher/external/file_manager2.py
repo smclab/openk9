@@ -23,7 +23,7 @@ from fastapi import FastAPI, Path, Request
 
 app = FastAPI(
     title="file-manager API",
-    version="2026.1.7",
+    version="2026.1.8-SNAPSHOT",
 )
 
 USER_DOCS = {
