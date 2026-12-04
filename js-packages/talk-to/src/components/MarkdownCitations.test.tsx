@@ -169,6 +169,27 @@ describe("il chip che cita la fonte", () => {
     expect(screen.queryByRole("button")).toBeNull();
   });
 
+  it("il numero diventa chip quando le fonti arrivano dopo il testo", () => {
+    // Con le fonti numerate per conversazione SOURCES arriva a risposta
+    // finita: fino ad allora il numero resta testo, poi diventa il link.
+    const answer = "SMC opera dal 1995 [2].";
+    const { rerender } = renderAnswer(answer, []);
+    expect(screen.getByText("[2]")).toBeTruthy();
+    expect(screen.queryByRole("button")).toBeNull();
+
+    rerender(
+      <Markdown
+        remarkPlugins={[remarkCitationMarkers]}
+        components={markdownComponentsWithCitations(SOURCES)}
+      >
+        {answer}
+      </Markdown>,
+    );
+
+    expect(screen.getByRole("button", { name: "Secondo documento" })).toBeTruthy();
+    expect(screen.queryByText("[2]")).toBeNull();
+  });
+
   it("tiene nel chip solo le fonti risolte e lascia il numero delle altre", () => {
     renderAnswer("Una frase [1][9].");
 

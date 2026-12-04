@@ -371,9 +371,10 @@ function CitationChip({
 
 /**
  * The components for an answer that carries inline citation markers. The
- * sources come from the `SOURCES` event, which arrives before the first
- * token, so the chips appear as the sentence is written; the quotes come
- * from the `DOCUMENT` events, so they fill the panel once the answer ends.
+ * sources come from the `SOURCES` event: when it arrives before the first
+ * token the chips appear as the sentence is written, when it arrives after
+ * the text the markers stay "[n]" until then; the quotes come from the
+ * `DOCUMENT` events, so they fill the panel once the answer ends.
  */
 export function markdownComponentsWithCitations(
 	sources: CitedSource[] | undefined,

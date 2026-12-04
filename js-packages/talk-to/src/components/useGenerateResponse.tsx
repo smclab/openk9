@@ -27,7 +27,31 @@ export type Source = {
 	score?: number;
 	domain?: string;
 	citations?: unknown[];
+	/** Il numero con cui la risposta marca la fonte (`[n]`). */
+	ordinal?: number;
+	/**
+	 * L'id del documento, preso dall'evento `SOURCES` (stesso `ordinal`): il
+	 * `DOCUMENT` non lo porta. Per l'utente anonimo torna al modulo in
+	 * `chatHistory`, che cosi' riconosce un documento ritrovato e gli lascia il
+	 * suo numero.
+	 */
+	document_id?: string;
 };
+
+/**
+ * Le fonti di un turno come le rimanda `chatHistory`: i payload `DOCUMENT`,
+ * ognuno con il `document_id` che `SOURCES` ha dato per il suo numero. L'ordine
+ * dei due eventi non conta, perche' si uniscono qui e non all'arrivo.
+ */
+function sourcesWithDocumentIds(sources: Source[] = [], cited: CitedSource[] = []): Source[] {
+	const idByOrdinal = new Map(
+		cited.flatMap((source) => (source.documentId ? [[source.ordinal, source.documentId] as const] : [])),
+	);
+	return sources.map((source) => {
+		const documentId = source.ordinal === undefined ? undefined : idByOrdinal.get(source.ordinal);
+		return documentId ? { ...source, document_id: documentId } : source;
+	});
+}
 
 /** Holds the `File`, not the bytes: base64 is built (memoized on `attachmentId`) in the fetch
  * path, so it never enters React state or react-query keys. */
@@ -53,10 +77,12 @@ export interface Message {
 	status?: "END" | "CHUNK" | "ERROR";
 	sources?: Source[];
 	/**
-	 * The sources the answer may mark, by the number it marks them with.
-	 * Arrives on `SOURCES` before the first token, so the markers inside the
-	 * answer can become links while it is still being written; `sources`
-	 * above arrives at the end and holds only the ones actually cited.
+	 * The sources the answer may mark, by the number it marks them with, from
+	 * the `SOURCES` event. Before the first token it holds every delivered
+	 * source, so the markers become links while the answer is being written;
+	 * after the text (sources numbered per conversation) it holds only the
+	 * cited ones, and the markers become links once the answer is complete.
+	 * `sources` above arrives at the end and holds only the ones actually cited.
 	 */
 	citedSources?: CitedSource[];
 	chat_sequence_number: number;
@@ -110,7 +136,7 @@ const useGenerateResponse = ({ initialMessages }: { initialMessages: Message[] }
 				question: msg.question,
 				answer: msg.answer,
 				title: "",
-				sources: msg.sources || [],
+				sources: sourcesWithDocumentIds(msg.sources, msg.citedSources),
 				chat_id: isAuthenticated() ? chatId : nonLoggedUserId,
 				timestamp: msg.timestamp || "",
 				chat_sequence_number: msg.chat_sequence_number,

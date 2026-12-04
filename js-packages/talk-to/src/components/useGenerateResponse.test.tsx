@@ -300,6 +300,88 @@ describe("useGenerateResponse", () => {
 		expect(result.current.isChatting).toBe(false);
 	});
 
+	describe("id del documento nelle fonti di chatHistory", () => {
+		// SOURCES dopo il testo, con le sole fonti citate: l'ordine con le fonti
+		// numerate per conversazione. Il DOCUMENT non porta il document_id.
+		const firstTurn = [
+			{ type: "START", chunk: "" },
+			{ type: "CHUNK", chunk: "SMC opera dal 1995 [1] e ha sede a Treviso [3]." },
+			{
+				type: "SOURCES",
+				chunk: [
+					{ ordinal: 1, document_id: "doc-uno", title: "Primo", url: "https://smc.it/uno" },
+					{ ordinal: 3, document_id: "doc-tre", title: "Terzo", url: "https://smc.it/tre" },
+				],
+			},
+			{ type: "DOCUMENT", chunk: { ordinal: 1, title: "Primo", url: "https://smc.it/uno", citations: [] } },
+			{ type: "DOCUMENT", chunk: { ordinal: 3, title: "Terzo", url: "https://smc.it/tre", citations: [] } },
+			{ type: "END", chunk: "" },
+		];
+
+		async function twoTurns() {
+			mockGenerateResponse
+				.mockResolvedValueOnce(createSSEResponse(firstTurn))
+				.mockResolvedValueOnce(createSSEResponse([{ type: "END", chunk: "" }]));
+			const { result } = renderHook(() => useGenerateResponse({ initialMessages }));
+			await act(async () => {
+				await result.current.generateResponse("chi e' SMC?", "chat-1");
+			});
+			await act(async () => {
+				await result.current.generateResponse("e dove?", "chat-1");
+			});
+			return result;
+		}
+
+		test("l'utente anonimo rimanda il document_id di ogni fonte, preso da SOURCES", async () => {
+			await twoTurns();
+
+			const secondQuery = mockGenerateResponse.mock.calls[1][0].searchQuery;
+			expect(secondQuery.chatHistory[0].sources).toEqual([
+				{ ordinal: 1, title: "Primo", url: "https://smc.it/uno", citations: [], document_id: "doc-uno" },
+				{ ordinal: 3, title: "Terzo", url: "https://smc.it/tre", citations: [], document_id: "doc-tre" },
+			]);
+		});
+
+		test("SOURCES dopo il testo porta solo le fonti citate per i marcatori", async () => {
+			const result = await twoTurns();
+
+			const firstMessage = result.current.messages[0];
+			expect(firstMessage.citedSources?.map((source) => source.ordinal)).toEqual([1, 3]);
+			expect(firstMessage.sources?.map((source) => source.ordinal)).toEqual([1, 3]);
+		});
+
+		test("una fonte senza numero corrispondente in SOURCES resta come il DOCUMENT", async () => {
+			mockGenerateResponse
+				.mockResolvedValueOnce(
+					createSSEResponse([
+						{ type: "CHUNK", chunk: "Una frase [2]." },
+						{ type: "DOCUMENT", chunk: { ordinal: 2, title: "Secondo" } },
+						{ type: "END", chunk: "" },
+					]),
+				)
+				.mockResolvedValueOnce(createSSEResponse([{ type: "END", chunk: "" }]));
+			const { result } = renderHook(() => useGenerateResponse({ initialMessages }));
+			await act(async () => {
+				await result.current.generateResponse("prima", "chat-1");
+			});
+			await act(async () => {
+				await result.current.generateResponse("seconda", "chat-1");
+			});
+
+			const secondQuery = mockGenerateResponse.mock.calls[1][0].searchQuery;
+			expect(secondQuery.chatHistory[0].sources).toEqual([{ ordinal: 2, title: "Secondo" }]);
+		});
+
+		test("per l'utente loggato la richiesta non porta chatHistory", async () => {
+			mockAuthenticated = true;
+			await twoTurns();
+
+			const secondQuery = mockGenerateResponse.mock.calls[1][0].searchQuery;
+			expect(secondQuery).not.toHaveProperty("chatHistory");
+			expect(secondQuery.chatId).toBe("chat-1");
+		});
+	});
+
 	describe("immagine come input della domanda", () => {
 		const prepared = {
 			data: "BASE64BYTES",
