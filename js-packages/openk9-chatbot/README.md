@@ -360,11 +360,15 @@ cover. The `--_k9-*` variables are internal: do not set or read them.
 | value | look |
 |---|---|
 | `chips` (default) | coloured chips with the copy and expand buttons, as before |
-| `list` | a list of links, each with the title of the source (its URL when the title is missing); a source without URL is plain text (its title, file name or source name) |
+| `list` | a list of links, each with the title of the source (its URL when the title is missing) |
 
 The links of the list open in a new tab and take their colour from
 `--openk9-chatbot-sources-control`, never from the domain. `numberOfSources`, the
 sources count and "show more / show less" work the same in both views.
+
+Both views show only the sources with a URL: a source without one can be neither
+opened nor copied, so it is not shown and not counted. When no source of an
+answer has a URL, the sources block is not shown.
 
 `showTimestamps={false}` hides the time under every message, the welcome message
 included. Screen readers still read it in the label of the messages that have

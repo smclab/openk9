@@ -28,6 +28,13 @@ import {
 
 type Theme = "light" | "dark";
 
+/** a source that can be opened: the only kind shown under an answer */
+type LinkedSource = Source & { url: string };
+
+function hasUrl(source: Source): source is LinkedSource {
+  return Boolean(source.url);
+}
+
 /** how the sources under an answer look */
 export type SourcesVariant = "chips" | "list";
 
@@ -67,7 +74,9 @@ export function SingleMessage({
   showTimestamps?: boolean;
   themeInfo?: Theme;
 }) {
-  sources = sources || [];
+  // a source without a url can be neither opened nor copied: it is not shown,
+  // nor counted
+  const linkedSources = (sources ?? []).filter(hasUrl);
 
   const [copiedSource, setCopiedSource] = useState<string | null>(null);
   const [showAllSources, setShowAllSources] = useState(false);
@@ -75,7 +84,7 @@ export function SingleMessage({
   const maxVisibleSources = numberOfSources;
   const INITIAL_VISIBLE_SOURCES = 3;
   // sources kept within the configured cap (the rest is truncated, not reachable)
-  const visibleSources = sources.slice(0, maxVisibleSources);
+  const visibleSources = linkedSources.slice(0, maxVisibleSources);
   // collapsed view shows the first few; the toggle reveals the rest up to the cap
   const displayedSources = showAllSources
     ? visibleSources
@@ -92,9 +101,7 @@ export function SingleMessage({
     String(visibleSources.length - INITIAL_VISIBLE_SOURCES),
   );
 
-  const copySource = async (source: Source) => {
-    // `url` e' opzionale sulla sorgente: senza non c'e' nulla da copiare.
-    if (!source.url) return;
+  const copySource = async (source: LinkedSource) => {
     const url = source.url;
     try {
       await navigator.clipboard.writeText(url);
@@ -161,7 +168,7 @@ export function SingleMessage({
 
   // senza opener la scheda nuova non eredita il sessionStorage, e con esso la
   // conversazione salvata
-  const openSource = (source: Source) =>
+  const openSource = (source: LinkedSource) =>
     window.open(source.url, "_blank", "noopener,noreferrer");
 
   return (
@@ -215,7 +222,7 @@ export function SingleMessage({
                   </section>
                 )}
               </div>
-              {maxVisibleSources > 0 && sources.length > 0 && (
+              {maxVisibleSources > 0 && linkedSources.length > 0 && (
                 <div className="openk9-sources">
                   <div className="openk9-sources-header">
                     <p className="openk9-sources-count">{sourcesCountText}</p>
@@ -235,30 +242,26 @@ export function SingleMessage({
                   {sourcesVariant === "list" ? (
                     <ul className="openk9-sources-links">
                       {displayedSources.map((source, index) => (
-                        <li key={`${source.url ?? ""}-${index}`}>
-                          {source.url ? (
-                            <a
-                              href={source.url}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                            >
-                              {source.title || source.url}
-                            </a>
-                          ) : (
-                            source.title || source.filename || source.source
-                          )}
+                        <li key={`${source.url}-${index}`}>
+                          <a
+                            href={source.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                          >
+                            {source.title || source.url}
+                          </a>
                         </li>
                       ))}
                     </ul>
                   ) : (
                     <div className="openk9-sources-list">
                       {displayedSources.map((source, index) => {
-                        const typeColors = getTypeColor(source.url || "");
+                        const typeColors = getTypeColor(source.url);
                         return (
                           // a div, not a <button>, because it holds the copy and
                           // expand buttons: Enter and Space open the source
                           <div
-                            key={`${source.url ?? ""}-${index}`}
+                            key={`${source.url}-${index}`}
                             className="openk9-source-chip"
                             role="button"
                             tabIndex={0}
@@ -285,8 +288,7 @@ export function SingleMessage({
                               <div
                                 className="openk9-source-chip-content"
                                 data-expanded={
-                                  expandedChips.has(source.url || "") ||
-                                  undefined
+                                  expandedChips.has(source.url) || undefined
                                 }
                               >
                                 <div
@@ -321,7 +323,7 @@ export function SingleMessage({
                                     className="openk9-source-chip-button"
                                     onClick={(e) => {
                                       e.stopPropagation();
-                                      toggleChipExpansion(source.url || "");
+                                      toggleChipExpansion(source.url);
                                     }}
                                   >
                                     <OpenInFullIcon />
