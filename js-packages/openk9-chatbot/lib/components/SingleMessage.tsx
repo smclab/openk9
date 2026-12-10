@@ -20,6 +20,13 @@ type Theme = "light" | "dark";
 
 type Source = { score?: string; title?: string; url?: string };
 
+/** a source that can be opened: the only kind shown under an answer */
+type LinkedSource = Source & { url: string };
+
+function hasUrl(source: Source): source is LinkedSource {
+  return Boolean(source.url);
+}
+
 export function SingleMessage({
   contentMessage,
   timeMessage,
@@ -44,6 +51,9 @@ export function SingleMessage({
   themeInfo?: Theme;
 }) {
   sources = sources || [];
+  // a source without a url can be neither opened nor copied: it is not shown,
+  // nor counted
+  const linkedSources = sources.filter(hasUrl);
   const theme = useTheme();
   sources && console.log(sources);
 
@@ -53,7 +63,7 @@ export function SingleMessage({
   const maxVisibleSources = numberOfSources;
   const INITIAL_VISIBLE_SOURCES = 3;
   // sources kept within the configured cap (the rest is truncated, not reachable)
-  const visibleSources = sources.slice(0, maxVisibleSources);
+  const visibleSources = linkedSources.slice(0, maxVisibleSources);
   // collapsed view shows the first few; the toggle reveals the rest up to the cap
   const displayedSources = showAllSources
     ? visibleSources
@@ -250,7 +260,7 @@ export function SingleMessage({
                   </FocusableSection>
                 )}
               </ParagraphMessage>
-              {maxVisibleSources > 0 && sources.length > 0 && (
+              {maxVisibleSources > 0 && linkedSources.length > 0 && (
                 <Box mb={6}>
                   <Box
                     display="flex"
