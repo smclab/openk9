@@ -34,7 +34,7 @@ vi.mock("react-i18next", () => ({
 const mockGetChatResponse = vi.fn();
 
 vi.mock("./client", () => ({
-  CHAT_TOOL_ENDPOINT: "/api/rag/chat",
+  CHAT_ENDPOINT: "/api/rag/chat",
   useOptionalOpenK9Client: () => ({
     getChatResponse: (...args: unknown[]) => mockGetChatResponse(...args),
   }),

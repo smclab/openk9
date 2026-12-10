@@ -127,20 +127,7 @@ export function sourcesByOrdinal(
  * it cannot import mdast's types.
  */
 export function remarkCitationMarkers() {
-  return (tree: unknown): void => visit(tree, "tag");
-}
-
-/**
- * A remark plugin that removes the markers instead of tagging them, for a
- * view that does not render citations: there the "[2]" would be noise the
- * reader cannot act on.
- *
- * A plugin and not a string replace for the same reason as above: an array
- * index inside a fenced block is a `code` node, not a `text` one, and must
- * survive.
- */
-export function remarkStripCitationMarkers() {
-  return (tree: unknown): void => visit(tree, "strip");
+  return (tree: unknown): void => visit(tree);
 }
 
 /**
@@ -153,7 +140,7 @@ export function stripCitationMarkers(text: string): string {
 
 type LooseNode = { type?: string; value?: unknown; children?: unknown[] };
 
-function visit(node: unknown, mode: "tag" | "strip"): void {
+function visit(node: unknown): void {
   if (typeof node !== "object" || node === null) return;
   const parent = node as LooseNode;
   if (!Array.isArray(parent.children)) return;
@@ -167,7 +154,7 @@ function visit(node: unknown, mode: "tag" | "strip"): void {
       candidate.type !== "text" ||
       typeof candidate.value !== "string"
     ) {
-      visit(child, mode);
+      visit(child);
       rebuilt.push(child);
       continue;
     }
@@ -175,11 +162,6 @@ function visit(node: unknown, mode: "tag" | "strip"): void {
     const pieces = splitAnswerOnMarkers(candidate.value);
     if (!pieces.some((piece) => piece.kind === "marker")) {
       rebuilt.push(child);
-      continue;
-    }
-
-    if (mode === "strip") {
-      rebuilt.push({ type: "text", value: stripCitationMarkers(candidate.value) });
       continue;
     }
 

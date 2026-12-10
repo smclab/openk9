@@ -20,7 +20,6 @@ import { describe, expect, it, vi } from "vitest";
 import {
   claimPanel,
   parseSourcesEvent,
-  remarkStripCitationMarkers,
   stripCitationMarkers,
   releasePanel,
   quotesByOrdinal,
@@ -359,35 +358,5 @@ describe("stripCitationMarkers", () => {
 
   it("non tocca una parentesi che non e' un marcatore", () => {
     expect(stripCitationMarkers("vedi [1234] e [abc]")).toBe("vedi [1234] e [abc]");
-  });
-});
-
-describe("remarkStripCitationMarkers", () => {
-  it("toglie i marcatori dalla prosa", () => {
-    const tree = {
-      type: "root",
-      children: [
-        { type: "paragraph", children: [{ type: "text", value: "Uno [1]. Due [2]." }] },
-      ],
-    };
-    remarkStripCitationMarkers()(tree);
-
-    expect((tree.children[0] as any).children).toEqual([
-      { type: "text", value: "Uno. Due." },
-    ]);
-  });
-
-  it("lascia stare un indice dentro un blocco di codice", () => {
-    const tree = {
-      type: "root",
-      children: [{ type: "code", lang: "python", value: "valori[2] = 7" }],
-    };
-    remarkStripCitationMarkers()(tree);
-
-    expect(tree.children[0]).toEqual({
-      type: "code",
-      lang: "python",
-      value: "valori[2] = 7",
-    });
   });
 });

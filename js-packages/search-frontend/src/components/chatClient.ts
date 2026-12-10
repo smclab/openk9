@@ -17,7 +17,7 @@
 import i18n from "../i18n";
 
 /** RAG chat endpoint shared by the chat response, refined-search and generative widget calls */
-export const CHAT_TOOL_ENDPOINT = "/api/rag/chat";
+export const CHAT_ENDPOINT = "/api/rag/chat";
 
 /**
  * A document cited by the RAG answer, as the `DOCUMENT` stream event describes
@@ -77,7 +77,7 @@ export function createChatClient(authFetch: AuthFetch) {
     async getChatResponse({
       searchQuery,
       controller,
-      url = CHAT_TOOL_ENDPOINT,
+      url = CHAT_ENDPOINT,
       baseUrl,
     }: {
       searchQuery: ChatRequest;
@@ -103,7 +103,7 @@ export function createChatClient(authFetch: AuthFetch) {
     async getRefinedSearches({
       searchText,
       language,
-      url = CHAT_TOOL_ENDPOINT,
+      url = CHAT_ENDPOINT,
       baseUrl,
       max = 3,
       controller,

@@ -19,13 +19,13 @@ import { UserManager, WebStorageStateStore, type User } from "oidc-client-ts";
 import { Options } from "./SortResults";
 import {
   createChatClient,
-  CHAT_TOOL_ENDPOINT,
+  CHAT_ENDPOINT,
   type ChatSource,
   type ChatHistoryEntry,
   type ChatRequest,
 } from "./chatClient";
 
-export { CHAT_TOOL_ENDPOINT };
+export { CHAT_ENDPOINT };
 export type { ChatSource, ChatHistoryEntry, ChatRequest };
 export const OpenK9ClientContext = React.createContext<ReturnType<
   typeof OpenK9Client
@@ -362,7 +362,7 @@ export function OpenK9Client({
       searchQuery: GenerateRequest;
       controller: AbortController;
     }) {
-      const data = await authFetch(CHAT_TOOL_ENDPOINT, {
+      const data = await authFetch(CHAT_ENDPOINT, {
         method: "POST",
         headers: {
           accept: "application/json",
@@ -398,7 +398,7 @@ export function OpenK9Client({
     async generateResponse<E>(
       searchRequest: GenerateRequest,
     ): Promise<unknown> {
-      const response = await authFetch(CHAT_TOOL_ENDPOINT, {
+      const response = await authFetch(CHAT_ENDPOINT, {
         method: "POST",
         body: JSON.stringify(searchRequest),
         headers: {

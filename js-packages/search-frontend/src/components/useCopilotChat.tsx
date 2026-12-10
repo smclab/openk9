@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { parseSourcesEvent } from "../../../shared/inline-citations/inlineCitations";
 import { useTranslation } from "react-i18next";
 import {
-  CHAT_TOOL_ENDPOINT,
+  CHAT_ENDPOINT,
   ChatHistoryEntry,
   ChatRequest,
   ChatSource,
@@ -135,7 +135,7 @@ export function useCopilotChat({
         const response = await client.getChatResponse({
           searchQuery: request,
           controller,
-          url: endpoint || CHAT_TOOL_ENDPOINT,
+          url: endpoint || CHAT_ENDPOINT,
           baseUrl,
         });
 
