@@ -36,6 +36,13 @@ type Theme = "light" | "dark";
 
 type Source = { score?: string; title?: string; url?: string };
 
+/** a source that can be opened: the only kind shown under an answer */
+type LinkedSource = Source & { url: string };
+
+function hasUrl(source: Source): source is LinkedSource {
+  return Boolean(source.url);
+}
+
 export function SingleMessage({
   contentMessage,
   timeMessage,
@@ -57,7 +64,9 @@ export function SingleMessage({
   sources?: Source[];
   themeInfo?: Theme;
 }) {
-  sources = sources || [];
+  // a source without a url can be neither opened nor copied: it is not shown,
+  // nor counted
+  sources = (sources || []).filter(hasUrl);
   const theme = useTheme();
 
   const [copiedSource, setCopiedSource] = useState<string | null>(null);
