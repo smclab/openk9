@@ -23,7 +23,6 @@ import { DeleteLogo } from "./DeleteLogo";
 import useGenerateResponse, { Message } from "./useGenerateResponse";
 import { CitedAnswer } from "./CitationMarker";
 import { toCitations } from "./chatSources";
-import { useRange } from "./useRange";
 import { SearchToken, SortField } from "./client";
 
 type Props = {
@@ -42,7 +41,6 @@ export default function GenerateResponse({
   sort,
 }: Props) {
   const sortData = sort && sort.length > 0 ? sort[0] : undefined;
-  const { range } = useRange();
   const [loadingSearch, setLoadingSearch] = React.useState<boolean>(false);
   const { t } = useTranslation();
 
@@ -54,15 +52,11 @@ export default function GenerateResponse({
 
   const [prevSearchQuery, setPrevSearchQuery] =
     React.useState<SearchToken[]>(searchQuery);
-  const [prevRange, setPrevRange] = React.useState<[number, number]>(
-    range as [number, number],
-  );
 
   React.useEffect(() => {
-    if (!isEqual(searchQuery, prevSearchQuery) || !isEqual(range, prevRange)) {
+    if (!isEqual(searchQuery, prevSearchQuery)) {
       setLoadingSearch(true);
       setPrevSearchQuery(searchQuery);
-      setPrevRange(range as [number, number]);
 
       // I campi di sola UI non vanno inviati al backend. La union e' composta
       // da varianti diverse, quindi si scartano le chiavi per nome.
@@ -94,14 +88,12 @@ export default function GenerateResponse({
     }
   }, [
     searchQuery,
-    range,
     generateResponse,
     question,
     language,
     sortAfterKey,
     sortData,
     prevSearchQuery,
-    prevRange,
     cancelAllResponses,
   ]);
 
