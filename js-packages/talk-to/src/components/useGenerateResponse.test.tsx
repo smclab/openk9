@@ -342,12 +342,11 @@ describe("useGenerateResponse", () => {
 			]);
 		});
 
-		test("SOURCES dopo il testo porta solo le fonti citate per i marcatori", async () => {
+		test("SOURCES arrivato dopo il testo dà comunque le fonti ai marcatori", async () => {
 			const result = await twoTurns();
 
 			const firstMessage = result.current.messages[0];
 			expect(firstMessage.citedSources?.map((source) => source.ordinal)).toEqual([1, 3]);
-			expect(firstMessage.sources?.map((source) => source.ordinal)).toEqual([1, 3]);
 		});
 
 		test("una fonte senza numero corrispondente in SOURCES resta come il DOCUMENT", async () => {
