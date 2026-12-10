@@ -28,13 +28,13 @@ const openk9 = new OpenK9();
 - **languageSelect** *(string, default: "en_US")*: Search language (e.g., `it_IT`, `fr_FR`).
 - **enabled** *(boolean, default: true)*: Enables or disables the OpenK9 instance.
 - **initialSearchTerm** *(string, default: "")*: Default initial search term.
-- **searchAutoselect** *(boolean)*: Activates automatic recognition of search terms.
-- **searchReplaceText** *(boolean)*: Enables automatic correction of the searched text.
+- **searchAutoselect** *(boolean)*: Activates automatic recognition of search terms. Deprecated: it works on the Query Analysis, which will be removed.
+- **searchReplaceText** *(boolean)*: Enables automatic correction of the searched text. Deprecated: it works on the Query Analysis, which will be removed.
 - **useKeycloak** *(boolean)*: Activates authentication via Keycloak.
 - **useGenerativeApi** *(boolean, default: true)*: Enables automatic content generation via AI.
 - **buttonDetailBackToCards** *(boolean, default: false)*: Displays a button to return to the previous card.
 - **tenant** *(string)*: API URL for the OpenK9 instance (e.g., `https://demo.openk9.io`).
-- **useQueryAnalysis** *(boolean, default: true)*: Enables advanced query analysis.
+- **useQueryAnalysis** *(boolean, default: true)*: Enables advanced query analysis. Deprecated: the Query Analysis will be removed, use `autocompleteEnabled` with an Autocomplete associated to the bucket.
 - **template** *(array)*: Allows customization of the result layout.
 
 ## Main Components

@@ -83,8 +83,9 @@ export class OpenK9 {
     this.applyConfiguration(configuration);
   };
 
-  private warnIfQueryAnalysis(configuration: Partial<Configuration>) {
-    if (!this.queryAnalysisWarned && configuration.useQueryAnalysis === true) {
+  // a site in plain JavaScript may pass null, which the spread used to ignore
+  private warnIfQueryAnalysis(configuration: Partial<Configuration> | null) {
+    if (!this.queryAnalysisWarned && configuration?.useQueryAnalysis === true) {
       this.queryAnalysisWarned = true;
       console.warn(
         "OpenK9: useQueryAnalysis is deprecated and the Query Analysis will be removed. " +
@@ -510,6 +511,10 @@ export type Configuration = {
   callbackClient(): void | null | undefined;
   filterTokens: Array<SearchToken>;
   icons: IconsCustom;
+  /**
+   * @deprecated Not read by the ui: it does not turn the Query Analysis on or
+   * off. Use `useQueryAnalysis` until the Query Analysis is removed.
+   */
   isQueryAnalysis: boolean | null;
   isActiveSkeleton: {
     results?: boolean | null;
@@ -529,7 +534,16 @@ export type Configuration = {
   numberResult: number | null | undefined;
   numberResultOfFilters: number | null | undefined;
   memoryResults: boolean | null | undefined;
+  /**
+   * @deprecated It selects the Query Analysis tokens, which will be removed:
+   * use `autocompleteEnabled` with an Autocomplete associated to the bucket.
+   */
   searchAutoselect: boolean;
+  /**
+   * @deprecated It writes the chosen Query Analysis token into the search
+   * text, and the Query Analysis will be removed: use `autocompleteEnabled`
+   * with an Autocomplete associated to the bucket.
+   */
   searchReplaceText: boolean;
   skeletonTabsCustom: React.ReactNode | null;
   skeletonResultsCustom: React.ReactNode | null;
