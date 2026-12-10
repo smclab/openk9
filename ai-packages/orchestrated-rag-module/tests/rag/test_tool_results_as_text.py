@@ -179,3 +179,40 @@ def test_an_unanswerable_discovery_reads_as_text():
     assert orchestrator._serialize_discovery(outcome, deps) == (
         "unanswerable: no relevant document among the search results"
     )
+
+
+MANUALE_CHUNKS = [
+    {"document_id": "manuale", "title": "Manuale ferie", "content": "Le ferie sono 26 giorni."},
+    {"document_id": "contratto", "title": "Contratto", "content": "Il preavviso e' di 30 giorni."},
+    {"document_id": "manuale", "title": "Manuale ferie", "content": "Di notte 2 giorni in piu'."},
+    {"document_id": "manuale", "title": "Manuale ferie", "content": "Si chiedono con un mese."},
+]
+
+
+def _seen_by_the_discovery(records):
+    model, seen = _discovery(lambda _: [1])
+    deps = _deps()
+    deps.retrieve_fn = lambda **_: [dict(record) for record in records]
+    asyncio.run(
+        discovery.run_discovery(request=SubAgentRequest(question="q"), deps=deps, model=model)
+    )
+    return seen[0]
+
+
+def test_the_chunks_of_a_document_make_one_candidate():
+    """Scenario: i chunk dello stesso documento formano un candidato solo."""
+    seen = _seen_by_the_discovery(MANUALE_CHUNKS)
+
+    assert seen == (
+        "Candidate [1] — Manuale ferie\n"
+        "Le ferie sono 26 giorni.\nDi notte 2 giorni in piu'.\nSi chiedono con un mese.\n\n"
+        "Candidate [2] — Contratto\nIl preavviso e' di 30 giorni."
+    )
+
+
+def test_a_repeated_chunk_is_not_repeated_in_the_preview():
+    """Scenario: un chunk ripetuto non si ripete nell'anteprima."""
+    lines = {"document_id": "manuale", "title": "Manuale ferie", "content": "Ferie:\n- 26 giorni"}
+    seen = _seen_by_the_discovery([MANUALE_CHUNKS[0], lines, MANUALE_CHUNKS[0], lines])
+
+    assert seen == "Candidate [1] — Manuale ferie\nLe ferie sono 26 giorni.\nFerie:\n- 26 giorni"

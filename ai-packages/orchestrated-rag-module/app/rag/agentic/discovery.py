@@ -288,19 +288,25 @@ def _build_discovery_agent(model, store: _CandidateStore, deps: AgenticDeps) -> 
         store.add_many(records)
 
         # espone all'LLM SOLO numero + anteprima, come testo (niente score: confonde il modello,
-        # design §4; niente id: il modello li copiava)
-        candidates = [
-            Candidate(
-                number=store.number_of(rec["document_id"]),
-                document_id=rec["document_id"],
-                title=rec.get("title"),
-                domain=rec.get("domain"),
-                preview=content_preview(rec),
-            )
-            for rec in records
-            if rec.get("document_id") is not None
-        ]
-        return "\n\n".join(c.render() for c in candidates) or "No candidates found."
+        # design §4; niente id: il modello li copiava). Un blocco per documento, con le anteprime
+        # dei suoi chunk unite: blocchi ripetuti con lo stesso numero costano token e confondono
+        candidates: dict[str, Candidate] = {}
+        for rec in records:
+            if rec.get("document_id") is None:
+                continue
+            preview = content_preview(rec)
+            candidate = candidates.get(rec["document_id"])
+            if candidate is None:
+                candidates[rec["document_id"]] = Candidate(
+                    number=store.number_of(rec["document_id"]),
+                    document_id=rec["document_id"],
+                    title=rec.get("title"),
+                    domain=rec.get("domain"),
+                    preview=preview,
+                )
+            elif preview and preview not in candidate.preview:
+                candidate.preview = f"{candidate.preview}\n{preview}".strip()
+        return "\n\n".join(c.render() for c in candidates.values()) or "No candidates found."
 
     return agent
 
