@@ -16,11 +16,12 @@
  */
 import { css } from "styled-components";
 import React from "react";
+import type { AutocompleteSuggestion } from "./client";
 
 type AutocompleteProps = {
-  suggestions: Array<{ autocomplete: string }>;
+  suggestions: AutocompleteSuggestion[];
   highlightIndex: number;
-  applySuggestion(s: { autocomplete: string }): void;
+  applySuggestion(s: AutocompleteSuggestion): void;
   setIsAutocompleteOpen(open: boolean): void;
   setHighlightIndex(index: number): void;
   callbackSelect?(): void;
@@ -98,6 +99,9 @@ export default function Autocomplete({
           }`}
           css={css`
             padding: var(--openk9-embeddable-search--spacing-md, 12px) var(--openk9-embeddable-search--spacing-xl, 20px);
+            display: flex;
+            align-items: center;
+            gap: var(--openk9-embeddable-search--spacing-sm, 8px);
             cursor: pointer;
             font-size: 1rem;
             color: #222;
@@ -117,7 +121,6 @@ export default function Autocomplete({
               overflow: hidden;
               text-overflow: ellipsis;
               max-width: 100%;
-              display: block;
             }
           `}
           onMouseDown={(e) => {
@@ -128,7 +131,37 @@ export default function Autocomplete({
           }}
           onMouseEnter={() => setHighlightIndex(index)}
         >
-          {s.autocomplete}
+          <span
+            css={css`
+              min-width: 0;
+              overflow: hidden;
+              text-overflow: ellipsis;
+            `}
+          >
+            {s.autocomplete}
+          </span>
+          {s.labelDocType && (
+            <span
+              className="openk9--autocomplete-suggestion-label"
+              css={css`
+                flex-shrink: 0;
+                white-space: nowrap;
+                padding: var(--openk9-embeddable-search--spacing-xs, 4px)
+                  var(--openk9-embeddable-search--spacing-sm, 8px);
+                border: 1px solid
+                  var(--openk9-embeddable-search--secondary-active-color);
+                border-radius: var(--openk9-embeddable-search--radius-xl, 20px);
+                background: var(
+                  --openk9-embeddable-search--primary-background-color,
+                  #ffffff
+                );
+                color: var(--openk9-embeddable-search--secondary-active-color);
+                font-size: var(--openk9-embeddable-search--font-size-xs, 12px);
+              `}
+            >
+              {s.labelDocType}
+            </span>
+          )}
         </div>
       ))}
     </div>
