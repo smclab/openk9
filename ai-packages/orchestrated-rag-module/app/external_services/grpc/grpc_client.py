@@ -119,13 +119,22 @@ LEGACY_CHARS_PER_CHUNK = 4
 GUARDRAIL_PROVIDER_BLOCKS = ("aws_bedrock", "google_model_armor", "openai_moderation")
 
 
-def _chunk_interval_chars(chunk_interval_chars):
-    """Characters between two checks of the output guardrail, the default when not positive.
+def _chunk_interval_chars(value, chars_per_unit=1):
+    """Characters between two checks of the output guardrail, from ``value`` units of
+    ``chars_per_unit`` characters each.
 
-    An integer, since the stream is cut at it: the jsonConfig gives its numbers as floats."""
-    if chunk_interval_chars > 0:
-        return int(chunk_interval_chars)
-    return DEFAULT_CHUNK_INTERVAL_CHARS
+    An integer of at least one, since the stream is cut at it: the jsonConfig gives its
+    numbers as floats, and may give anything. A value that is not a number, or that
+    makes less than one character, gives the default."""
+    try:
+        chars = int(float(value) * chars_per_unit)
+    except (TypeError, ValueError, OverflowError):
+        logger.warning(
+            f"output guardrail check interval {value!r} is not a number: "
+            f"{DEFAULT_CHUNK_INTERVAL_CHARS} characters used"
+        )
+        return DEFAULT_CHUNK_INTERVAL_CHARS
+    return chars if chars > 0 else DEFAULT_CHUNK_INTERVAL_CHARS
 
 
 def _optional(message, field):
@@ -385,8 +394,8 @@ def get_rag_configuration(grpc_host, tenant_id, rag_type):
                 ),
                 "output_guardrail_type": json_config.get("output_guardrail_type", 1),
                 "output_guardrail_chunk_interval": _chunk_interval_chars(
-                    json_config.get("output_guardrail_chunk_interval", 10)
-                    * LEGACY_CHARS_PER_CHUNK
+                    json_config.get("output_guardrail_chunk_interval", 10),
+                    LEGACY_CHARS_PER_CHUNK,
                 ),
                 "output_guardrail_threshold": json_config.get(
                     "output_guardrail_threshold", 0

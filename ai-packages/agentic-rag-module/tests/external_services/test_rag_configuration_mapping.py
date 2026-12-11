@@ -404,7 +404,20 @@ def test_the_check_interval_in_characters_is_kept_or_defaults(chars, interval):
     assert output_guardrail["output_guardrail_chunk_interval"] == interval
 
 
-@pytest.mark.parametrize(("pieces", "interval"), [(10, 40), (25, 100), (0, 40)])
+@pytest.mark.parametrize(
+    ("pieces", "interval"),
+    [
+        (10, 40),
+        (25, 100),
+        (0, 40),
+        # less than one character would cut the stream at 0, forever
+        (0.2, 40),
+        (0.25, 1),
+        ("25", 100),
+        ("venticinque", 40),
+        (None, 40),
+    ],
+)
 def test_the_json_config_interval_in_pieces_becomes_characters(pieces, interval):
     configuration = _configuration_of(
         _response({"output_guardrail_chunk_interval": pieces})
