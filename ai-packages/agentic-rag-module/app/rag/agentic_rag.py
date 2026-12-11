@@ -864,8 +864,11 @@ class RagGraph:
 
     def _llm_output_guardrail(self, result_answer, stage):
         """Classify the answer produced so far. ``stage`` says where in the
-        stream the check happened (``chunk_interval`` or ``final_tail``) and is
-        only carried into the record of a block."""
+        stream the check happened (``chunk_interval`` or ``final_tail``) and only
+        goes into the logs."""
+        logger.debug(
+            f"[output_guardrail] check stage={stage} chars={len(result_answer)}"
+        )
         embedding_model_configuration = get_embedding_model_configuration(
             grpc_host=self.configuration.get("grpc_host_datasource"),
             tenant_id=self.configuration.get("tenant_id"),

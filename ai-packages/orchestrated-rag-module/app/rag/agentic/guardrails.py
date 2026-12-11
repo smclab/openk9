@@ -388,11 +388,12 @@ async def output_guardrail(
     Check the answer produced so far with the output guardrail of the tenant.
 
     ``stage`` says where in the stream the check happened (``chunk_interval`` or
-    ``final_tail``) and only goes into the record of a block.
+    ``final_tail``) and only goes into the logs.
 
     :return: A category, which blocks the answer, or ``NONE``.
     """
     output_config = guardrails_configuration.get("output_guardrail") or {}
+    logger.debug(f"[output_guardrail] check stage={stage} chars={len(answer)}")
     threshold = output_config.get("output_guardrail_threshold")
     documents = await asyncio.to_thread(_guardrail_documents, answer, deps)
     closest = next((d for d in documents if d["score"] >= threshold), None)
