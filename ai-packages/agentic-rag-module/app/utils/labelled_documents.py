@@ -40,6 +40,10 @@ SEARCH_PIPELINE = "nlp-guardrails-documents-search-pipeline"
 MAX_LABELS = 1000
 
 
+class EmptyTextError(ValueError):
+    """A text that gives no chunks, so no document: empty, or only spaces."""
+
+
 class DocumentKind(str, Enum):
     """The kinds of labelled documents, as named in the API paths."""
 
@@ -241,10 +245,15 @@ def add_documents(
     """
     Embed and index the texts, each a ``(text, label)`` pair. A text may give
     more chunks, so more documents: the ids of all of them are returned.
+
+    :raises EmptyTextError: if a text gives no chunks; nothing is indexed
     """
     documents = []
     for text, label in texts:
-        documents.extend(_documents(kind, embed(text), label))
+        chunks = embed(text)
+        if not chunks:
+            raise EmptyTextError("The text of a document cannot be empty.")
+        documents.extend(_documents(kind, chunks, label))
     ensure_index(client, kind, index, vector_size)
     return _bulk_index(client, index, documents)
 
@@ -284,6 +293,7 @@ def update_text(
     The new documents have new ids.
 
     :raises opensearchpy.exceptions.NotFoundError: if the document is missing
+    :raises EmptyTextError: if the new text gives no chunks; the document stays
     """
     source = client.get(index=index, id=document_id)["_source"]
     ids = add_documents(

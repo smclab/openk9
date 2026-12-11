@@ -1865,6 +1865,12 @@ def _embedder(tenant_id: str):
     return embed, configuration.get("vector_size")
 
 
+def _empty_text(error: labelled_documents.EmptyTextError):
+    return HTTPException(
+        status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(error)
+    )
+
+
 def _document_not_found(document_id: str):
     return HTTPException(
         status_code=status.HTTP_404_NOT_FOUND,
@@ -1915,14 +1921,17 @@ def add_labelled_documents(
     """Embed and index the texts, each with its label."""
     tenant_id = _tenant_of(headers)
     embed, vector_size = _embedder(tenant_id)
-    ids = labelled_documents.add_documents(
-        get_opensearch_client(OPENSEARCH_HOST),
-        kind,
-        kind.index(tenant_id),
-        [(document.text, document.label) for document in documents],
-        embed,
-        vector_size,
-    )
+    try:
+        ids = labelled_documents.add_documents(
+            get_opensearch_client(OPENSEARCH_HOST),
+            kind,
+            kind.index(tenant_id),
+            [(document.text, document.label) for document in documents],
+            embed,
+            vector_size,
+        )
+    except labelled_documents.EmptyTextError as error:
+        raise _empty_text(error)
     return {"ids": ids}
 
 
@@ -1970,6 +1979,8 @@ def update_labelled_document_text(
         )
     except NotFoundError:
         raise _document_not_found(document_id)
+    except labelled_documents.EmptyTextError as error:
+        raise _empty_text(error)
     return {"ids": ids}
 
 
