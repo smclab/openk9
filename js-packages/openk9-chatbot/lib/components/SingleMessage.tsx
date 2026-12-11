@@ -146,10 +146,20 @@ export function SingleMessage({
     };
   };
 
-  const ariaLabel =
-    (isChatbot
-      ? nameChatbot + " " + Translate({ label: "sendMessage" })
-      : Translate({ label: "youSendMessage" })) + timeMessage;
+  // without a name the chatbot is called "Chatbot"; the name goes in last,
+  // with a function replacer, so that nothing in it is read as a placeholder
+  // or as a "$" pattern
+  const ariaLabel = Translate({
+    label: isChatbot
+      ? timeMessage
+        ? "sendMessageAt"
+        : "sendMessage"
+      : timeMessage
+        ? "youSendMessageAt"
+        : "youSendMessage",
+  })
+    .replace("{time}", timeMessage)
+    .replace("{name}", () => nameChatbot || "Chatbot");
 
   // senza opener la scheda nuova non eredita il sessionStorage, e con esso la
   // conversazione salvata
