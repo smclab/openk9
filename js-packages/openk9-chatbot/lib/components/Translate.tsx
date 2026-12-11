@@ -38,19 +38,36 @@ const translations: {
     es_ES: "Iniciar una pregunta",
     de_DE: "Starten Sie eine Frage",
   },
+  // whole sentences, with or without the time: the word order differs by
+  // language, so the time cannot just be appended
   youSendMessage: {
-    it_IT: "tu hai mandato un messaggio alle ",
-    en_US: "you sent a message at ",
-    fr_FR: "vous avez envoyé un message à ",
-    es_ES: "tú enviaste un mensaje a las ",
-    de_DE: "du hast eine Nachricht um ",
+    it_IT: "tu hai mandato un messaggio",
+    en_US: "you sent a message",
+    fr_FR: "vous avez envoyé un message",
+    es_ES: "tú enviaste un mensaje",
+    de_DE: "du hast eine Nachricht gesendet",
   },
+  youSendMessageAt: {
+    it_IT: "tu hai mandato un messaggio alle {time}",
+    en_US: "you sent a message at {time}",
+    fr_FR: "vous avez envoyé un message à {time}",
+    es_ES: "tú enviaste un mensaje a las {time}",
+    de_DE: "du hast um {time} eine Nachricht gesendet",
+  },
+  // `{name}` is replaced by the caller with the name of the chatbot
   sendMessage: {
-    it_IT: "ha mandato un messaggio alle ",
-    en_US: "sent a message at ",
-    fr_FR: "a envoyé un message à ",
-    es_ES: "envió un mensaje a las ",
-    de_DE: "hat eine Nachricht um ",
+    it_IT: "{name} ha mandato un messaggio",
+    en_US: "{name} sent a message",
+    fr_FR: "{name} a envoyé un message",
+    es_ES: "{name} envió un mensaje",
+    de_DE: "{name} hat eine Nachricht gesendet",
+  },
+  sendMessageAt: {
+    it_IT: "{name} ha mandato un messaggio alle {time}",
+    en_US: "{name} sent a message at {time}",
+    fr_FR: "{name} a envoyé un message à {time}",
+    es_ES: "{name} envió un mensaje a las {time}",
+    de_DE: "{name} hat um {time} eine Nachricht gesendet",
   },
   customPlaceholder: {
     it_IT: "scrivi il tuo messaggio...",
@@ -76,6 +93,8 @@ type TranslationKey =
   | "clearChat"
   | "startQuestion"
   | "youSendMessage"
+  | "youSendMessageAt"
   | "sendMessage"
+  | "sendMessageAt"
   | "customPlaceholder"
   | "searchLabel";
