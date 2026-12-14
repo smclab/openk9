@@ -158,10 +158,12 @@ async def _guarded_chunks(
     scope_check: Optional[Callable[[str], Awaitable[str]]],
     scope_gate_prefix_chars: int,
     scope_gate_redirect_message: str,
+    output_guardrail_response: Optional[Callable[[str], str]] = None,
 ):
     """
     The CHUNK events of the answer under the output guardrail of the tenant, as
-    in agentic-rag-module. A blocked answer ends with a CANCEL event.
+    in agentic-rag-module. A blocked answer ends with a CANCEL event, whose text
+    ``output_guardrail_response`` gives for the blocking category.
 
     - type 1: the chunks are held back ``chunk_interval_chars`` characters at a
       time, and sent only after the answer so far passes the check;
@@ -175,11 +177,16 @@ async def _guarded_chunks(
             yield _sse(piece, "CHUNK")
         return
 
-    async def blocked(answer: str, stage: str) -> bool:
+    async def blocked(answer: str, stage: str) -> Optional[str]:
+        """The blocking category, or None when the answer passes."""
         outcome = await output_check(answer, stage)
-        return bool(outcome) and outcome != "NONE"
+        return outcome if outcome and outcome != "NONE" else None
 
-    cancel = _sse(OUTPUT_GUARDRAIL_CANCEL_MESSAGE, "CANCEL")
+    def cancel(category: str) -> str:
+        if output_guardrail_response is None:
+            return _sse(OUTPUT_GUARDRAIL_CANCEL_MESSAGE, "CANCEL")
+        return _sse(output_guardrail_response(category), "CANCEL")
+
     answer = ""
     held: list = []
     if output_guardrail_type == 3:
@@ -208,29 +215,29 @@ async def _guarded_chunks(
         async for piece, closes_window in _cut_at_windows(deltas, chunk_interval_chars):
             answer += piece
             if closes_window:
-                is_blocked = await blocked(answer, "chunk_interval")
+                category = await blocked(answer, "chunk_interval")
                 answer = ""
-                if is_blocked:
-                    yield cancel
+                if category:
+                    yield cancel(category)
                     return
             yield _sse(piece, "CHUNK")
-        if answer and await blocked(answer, "final_tail"):
-            yield cancel
+        if answer and (category := await blocked(answer, "final_tail")):
+            yield cancel(category)
             return
     else:
         async for piece, closes_window in _cut_at_windows(deltas, chunk_interval_chars):
             answer += piece
             held.append(piece)
             if closes_window:
-                if await blocked(answer, "chunk_interval"):
-                    yield cancel
+                if category := await blocked(answer, "chunk_interval"):
+                    yield cancel(category)
                     return
                 for chunk in held:
                     yield _sse(chunk, "CHUNK")
                 held = []
         if held:
-            if await blocked(answer, "final_tail"):
-                yield cancel
+            if category := await blocked(answer, "final_tail"):
+                yield cancel(category)
                 return
             for chunk in held:
                 yield _sse(chunk, "CHUNK")
@@ -258,6 +265,7 @@ async def stream_answer(
     scope_check: Optional[Callable[[str], Awaitable[str]]] = None,
     scope_gate_prefix_chars: int = 250,
     scope_gate_redirect_message: str = "",
+    output_guardrail_response: Optional[Callable[[str], str]] = None,
     after_answer: Optional[Callable[[], AsyncIterator[str]]] = None,
 ):
     """
@@ -279,6 +287,8 @@ async def stream_answer(
         as 1, which holds the text back until it is checked.
     :param output_check: ``(answer, stage) -> category or NONE``, for types 1 and 2.
     :param scope_check: ``(answer prefix) -> VALID or OFF_SCOPE``, for type 3.
+    :param output_guardrail_response: ``(category) -> text`` of the CANCEL event of a
+        blocked answer, for types 1 and 2; without it, the fixed message.
     :param after_answer: Yields the events that come once the text is complete
         and before ``post_stream``: the verdict of the Verifier and its
         replacement answer. Not called for a blocked answer.
@@ -302,6 +312,7 @@ async def stream_answer(
         scope_check=scope_check,
         scope_gate_prefix_chars=scope_gate_prefix_chars,
         scope_gate_redirect_message=scope_gate_redirect_message,
+        output_guardrail_response=output_guardrail_response,
     ):
         if start:
             yield _sse("", "START")

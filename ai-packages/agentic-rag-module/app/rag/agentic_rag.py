@@ -68,7 +68,12 @@ from app.utils.conversation_history import (
     load_messages_from_snapshot,
 )
 from app.utils.error_events import error_event
-from app.utils.guardrails import GuardrailType, initialize_guardrail
+from app.utils.guardrails import (
+    OUTPUT_GUARDRAIL_MESSAGE,
+    GuardrailType,
+    guardrail_response,
+    initialize_guardrail,
+)
 from app.utils.llm import (
     generate_conversation_title,
     get_structured_output_method,
@@ -77,7 +82,7 @@ from app.utils.logger import content_fingerprint, debug_extra, get_logger
 from app.utils.opensearch_client import get_opensearch_client
 from app.utils.opensearch_saver import OpenSearchSaver
 from app.utils.query_rewrite import escape_curly_braces
-from app.utils.query_validation import is_blank_query
+from app.utils.query_validation import GUARDRAIL_VIOLATION_MESSAGE, is_blank_query
 
 logger = get_logger(__name__)
 
@@ -2125,9 +2130,27 @@ class RagGraph:
 
         return state
 
+    def _input_guardrail_response(self, category=None):
+        """The text shown when the input guardrail blocks, for ``category``."""
+        return guardrail_response(
+            self.guardrails_configuration.get("guardrail_categories"),
+            self.input_guardrail.get("input_guardrail_default_response"),
+            category,
+            GUARDRAIL_VIOLATION_MESSAGE,
+        )
+
+    def _output_guardrail_response(self, category):
+        """The text shown when the output guardrail blocks, for ``category``."""
+        return guardrail_response(
+            self.guardrails_configuration.get("guardrail_categories"),
+            self.output_guardrail.get("output_guardrail_default_response"),
+            category,
+            OUTPUT_GUARDRAIL_MESSAGE,
+        )
+
     def guardrail_violation_response_node(self, state: GraphState) -> GraphState:
         """Guardrail response node"""
-        state.response = "Guardrail violation"
+        state.response = self._input_guardrail_response(state.guardrail_category)
         logger.warning(
             f"[guardrail_violation_response] category={state.guardrail_category} "
             f"{self._log_context()}"
@@ -3113,7 +3136,9 @@ class RagGraph:
                                 outcome = "BLOCKED_OUTPUT"
                                 yield json.dumps(
                                     {
-                                        "chunk": "Inappropriate content",
+                                        "chunk": self._output_guardrail_response(
+                                            llm_output_guardrail
+                                        ),
                                         "type": "CANCEL",
                                     }
                                 )
@@ -3143,7 +3168,12 @@ class RagGraph:
                     if llm_output_guardrail and llm_output_guardrail != "NONE":
                         outcome = "BLOCKED_OUTPUT"
                         yield json.dumps(
-                            {"chunk": "Inappropriate content", "type": "CANCEL"}
+                            {
+                                "chunk": self._output_guardrail_response(
+                                    llm_output_guardrail
+                                ),
+                                "type": "CANCEL",
+                            }
                         )
                         return
                     else:
@@ -3180,7 +3210,9 @@ class RagGraph:
                                 outcome = "BLOCKED_OUTPUT"
                                 yield json.dumps(
                                     {
-                                        "chunk": "Inappropriate content",
+                                        "chunk": self._output_guardrail_response(
+                                            llm_output_guardrail
+                                        ),
                                         "type": "CANCEL",
                                     }
                                 )
@@ -3207,7 +3239,12 @@ class RagGraph:
                     if llm_output_guardrail and llm_output_guardrail != "NONE":
                         outcome = "BLOCKED_OUTPUT"
                         yield json.dumps(
-                            {"chunk": "Inappropriate content", "type": "CANCEL"}
+                            {
+                                "chunk": self._output_guardrail_response(
+                                    llm_output_guardrail
+                                ),
+                                "type": "CANCEL",
+                            }
                         )
                         return
 
@@ -3301,7 +3338,9 @@ class RagGraph:
                     f"[output_guardrail] BLOCKED by provider content policy "
                     f"{self._log_context()}"
                 )
-                yield json.dumps({"chunk": "Guardrail violation", "type": "GUARDRAIL"})
+                yield json.dumps(
+                    {"chunk": self._input_guardrail_response(), "type": "GUARDRAIL"}
+                )
                 yield json.dumps({"chunk": "", "type": "END"})
                 return
             yield json.dumps(error_event(e, str(e)))

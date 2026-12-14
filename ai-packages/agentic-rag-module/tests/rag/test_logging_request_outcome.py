@@ -42,6 +42,8 @@ def _chunk(text):
 def _graph(chunk_texts=(ANSWER,), state_values=None, stream_exception=None):
     """RagGraph stub routed through the plain branch of stream()."""
     graph = RagGraph.__new__(RagGraph)
+    graph.guardrails_configuration = {}
+    graph.input_guardrail = {}
     graph.tenant_id = "litwick"
     graph.user_id = None
     graph.chat_id = "abc123"

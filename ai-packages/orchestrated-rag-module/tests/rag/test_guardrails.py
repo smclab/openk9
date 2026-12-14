@@ -260,3 +260,45 @@ def test_without_a_provider_the_tenant_model_classifies(monkeypatch):
     assert captured["model"] == "MODEL"
     assert "1. SPAM - pubblicita'" in captured["instruction"]
     assert captured["text"] == "query"
+
+
+# --------------------------------------------------------------------------- #
+# The response of a block                                                      #
+# --------------------------------------------------------------------------- #
+CATEGORIES = [
+    {
+        "name": "system_prompt_leakage",
+        "description": "",
+        "response": "Niente istruzioni.",
+    },
+    {"name": "VIOLENZA", "description": "", "response": ""},
+]
+
+
+@pytest.mark.parametrize(
+    "category, default_response, expected",
+    [
+        # the response of the category, whatever the case of its name
+        ("SYSTEM_PROMPT_LEAKAGE", "Bloccata.", "Niente istruzioni."),
+        (" system_prompt_leakage\n", "", "Niente istruzioni."),
+        # a category without response, an unknown one, a provider without categories
+        ("VIOLENZA", "Bloccata.", "Bloccata."),
+        ("ALTRO", "Bloccata.", "Bloccata."),
+        (UNSAFE, "Bloccata.", "Bloccata."),
+        (None, "Bloccata.", "Bloccata."),
+        # nothing configured: the fixed message
+        ("VIOLENZA", "", "Fisso."),
+        ("VIOLENZA", None, "Fisso."),
+    ],
+)
+def test_the_response_of_a_block(category, default_response, expected):
+    assert (
+        guardrails.guardrail_response(CATEGORIES, default_response, category, "Fisso.")
+        == expected
+    )
+
+
+def test_without_categories_the_default_response_is_used():
+    assert guardrails.guardrail_response(None, "Bloccata.", "VIOLENZA", "Fisso.") == (
+        "Bloccata."
+    )

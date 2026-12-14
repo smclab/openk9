@@ -42,6 +42,8 @@ def _graph(stream_exception):
     straight into the outer except. output_guardrail is empty, routing through
     the non-output-guardrail branch."""
     graph = RagGraph.__new__(RagGraph)
+    graph.guardrails_configuration = {}
+    graph.input_guardrail = {}
     graph.retrieve_citations = False
     graph.output_guardrail = {}
     graph.output_guardrail_type = 0
@@ -110,3 +112,12 @@ def test_generic_error_still_reported_raw():
     events = _events(graph)
 
     assert events == [{"chunk": "boom", "type": "ERROR"}]
+
+
+def test_content_policy_block_gets_the_default_response_of_the_input_guardrail():
+    graph = _graph(Exception(CONTENT_POLICY_ERROR))
+    graph.input_guardrail = {"input_guardrail_default_response": "Bloccata."}
+
+    events = _events(graph)
+
+    assert events[0] == {"chunk": "Bloccata.", "type": "GUARDRAIL"}

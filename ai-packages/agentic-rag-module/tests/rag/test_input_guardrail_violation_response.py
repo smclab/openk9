@@ -27,6 +27,8 @@ from app.rag.agentic_rag import GraphState, RagGraph
 
 def _graph():
     graph = RagGraph.__new__(RagGraph)
+    graph.guardrails_configuration = {}
+    graph.input_guardrail = {}
     graph.tenant_id = None
     graph.user_id = None
     graph.chat_id = None
@@ -49,7 +51,7 @@ def test_clean_query_goes_on_to_the_language():
     assert graph.input_guardrail_route_decision(state) == "resolve_language"
 
 
-def test_violation_response_is_the_fixed_guardrail_text():
+def test_violation_response_without_configuration_is_the_fixed_text():
     graph = _graph()
     state = GraphState(
         current_query="query", guardrail_check=True, guardrail_category="violence"
@@ -59,3 +61,32 @@ def test_violation_response_is_the_fixed_guardrail_text():
 
     assert result.response == "Guardrail violation"
     assert result.guardrail_category == "violence"
+
+
+def test_violation_response_is_the_response_of_the_category():
+    graph = _graph()
+    graph.guardrails_configuration = {
+        "guardrail_categories": [
+            {"name": "violence", "description": "", "response": "Niente violenza."}
+        ]
+    }
+    graph.input_guardrail = {"input_guardrail_default_response": "Bloccata."}
+    state = GraphState(
+        current_query="query", guardrail_check=True, guardrail_category="VIOLENCE"
+    )
+
+    result = graph.guardrail_violation_response_node(state)
+
+    assert result.response == "Niente violenza."
+
+
+def test_violation_response_without_category_response_is_the_default():
+    graph = _graph()
+    graph.input_guardrail = {"input_guardrail_default_response": "Bloccata."}
+    state = GraphState(
+        current_query="query", guardrail_check=True, guardrail_category="UNSAFE"
+    )
+
+    result = graph.guardrail_violation_response_node(state)
+
+    assert result.response == "Bloccata."

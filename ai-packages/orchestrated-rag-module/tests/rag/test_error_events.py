@@ -48,7 +48,7 @@ CONTENT_POLICY_ERROR = (
 )
 
 
-def _events(monkeypatch, exception):
+def _events(monkeypatch, exception, guardrails_configuration=None):
     """Eventi di ``get_agentic_rag`` quando il turno solleva ``exception``."""
 
     async def failing_run(**_):
@@ -83,7 +83,7 @@ def _events(monkeypatch, exception):
                 chat_sequence_number=1,
                 rag_configuration={},
                 llm_configuration={},
-                guardrails_configuration={},
+                guardrails_configuration=guardrails_configuration or {},
                 opensearch_host="http://os",
                 grpc_host_embedding="em:9000",
                 grpc_host_datasource="ds:9000",
@@ -91,6 +91,19 @@ def _events(monkeypatch, exception):
         ]
 
     return asyncio.run(collect())
+
+
+def test_content_policy_block_gets_the_default_response_of_the_input_guardrail(
+    monkeypatch,
+):
+    configuration = {
+        "input_guardrail": {"input_guardrail_default_response": "Domanda bloccata."}
+    }
+
+    assert _events(monkeypatch, Exception(CONTENT_POLICY_ERROR), configuration) == [
+        {"chunk": "Domanda bloccata.", "type": "GUARDRAIL"},
+        {"chunk": "", "type": "END"},
+    ]
 
 
 @pytest.mark.parametrize(

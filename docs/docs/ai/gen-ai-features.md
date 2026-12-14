@@ -237,3 +237,16 @@ The `guardrail_categories` key of the `jsonConfig` of the RAG configuration repl
 The configured categories are not added to the default ones: to extend the defaults, copy them into the list together with the new categories.
 
 When the list holds a category named `SYSTEM_PROMPT_LEAKAGE`, in any case and with or without surrounding spaces, the guardrail tells the model that this category takes precedence over all the others, as with the default list. Without it, attempts to override or reveal the instructions are blocked only if another category covers them. The more categories the list holds, the more often the smaller models miss these attempts: keep `SYSTEM_PROMPT_LEAKAGE` in the list, and check the classification of a few known jailbreaks with the model the tenant uses.
+
+### Responses of a block
+
+The text the user receives when a guardrail blocks can be configured:
+
+- the `response` of a guardrail category: the text for a question or an answer blocked with that category. A category of the `jsonConfig` takes it as a `response` key next to `name` and `description`;
+- the `defaultResponse` of the input guardrail and the one of the output guardrail of the RAG configuration: the text for a block without a response of its own.
+
+The text of a block is the `response` of the blocking category, compared with its name in any case. Without one, it is the `defaultResponse` of the guardrail that blocks. Without that, it is the fixed message: `Guardrail violation` for a question (the `GUARDRAIL` event) and `Inappropriate content` for an answer (the `CANCEL` event).
+
+Google Model Armor and OpenAI moderation give no category, so their blocks always get the `defaultResponse`. A generation refused by the content policy of the model provider gets the `defaultResponse` of the input guardrail. Two messages do not change: a question carrying an encoded blob (base64 or hex) is refused with `Guardrail violation` before the RAG configuration is read, and the scope gate keeps its `scopeGateRedirectMessage`.
+
+The responses are sent as they are written: they are not translated into the language of the user.

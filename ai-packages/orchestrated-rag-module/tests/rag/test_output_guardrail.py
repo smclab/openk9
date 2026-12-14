@@ -277,7 +277,7 @@ BLOCKING = {
 ANSWER = "risposta " * 50
 
 
-def _turn(monkeypatch, verdict, *, buffered):
+def _turn(monkeypatch, verdict, *, buffered, guardrails_configuration=BLOCKING):
     async def fake_run_orchestrator(**_):
         return (
             OrchestratorOutput(status="ok", message=ANSWER, used_document_ids=[]),
@@ -319,7 +319,7 @@ def _turn(monkeypatch, verdict, *, buffered):
                 store=store,
                 chat_id="c1",
                 user_id="u1",
-                guardrails_configuration=BLOCKING,
+                guardrails_configuration=guardrails_configuration,
             )
         ]
 
@@ -334,6 +334,28 @@ def test_cancelled_answer_is_not_saved(monkeypatch, buffered):
     store.save_turn.assert_not_called()
 
 
+@pytest.mark.parametrize(
+    "verdict, expected",
+    [("hate", "Niente odio."), (guardrails.UNSAFE, "Risposta bloccata.")],
+)
+def test_cancelled_answer_gets_the_configured_response(monkeypatch, verdict, expected):
+    configured = {
+        "output_guardrail": {
+            **BLOCKING["output_guardrail"],
+            "output_guardrail_default_response": "Risposta bloccata.",
+        },
+        "guardrail_categories": [
+            {"name": "HATE", "description": "", "response": "Niente odio."}
+        ],
+    }
+
+    events, _ = _turn(
+        monkeypatch, verdict, buffered=False, guardrails_configuration=configured
+    )
+
+    assert events[-1] == {"chunk": expected, "type": "CANCEL"}
+
+
 @pytest.mark.parametrize("buffered", [False, True])
 def test_delivered_answer_is_saved(monkeypatch, buffered):
     events, store = _turn(monkeypatch, guardrails.SAFE, buffered=buffered)
@@ -343,10 +365,17 @@ def test_delivered_answer_is_saved(monkeypatch, buffered):
 
 
 @pytest.mark.parametrize(
-    "cancel, outcome",
-    [(streaming.OUTPUT_GUARDRAIL_CANCEL_MESSAGE, "BLOCKED_OUTPUT"), ("Altro tema.", "OFF_SCOPE")],
+    "cancel, guardrail_type, outcome",
+    [
+        (streaming.OUTPUT_GUARDRAIL_CANCEL_MESSAGE, 1, "BLOCKED_OUTPUT"),
+        # a response configured for the category is still a block
+        ("Risposta bloccata.", 2, "BLOCKED_OUTPUT"),
+        ("Altro tema.", 3, "OFF_SCOPE"),
+    ],
 )
-def test_a_cancelled_answer_ends_the_request_with_its_outcome(monkeypatch, cancel, outcome):
+def test_a_cancelled_answer_ends_the_request_with_its_outcome(
+    monkeypatch, cancel, guardrail_type, outcome
+):
     async def fake_run_turn(**_):
         yield json.dumps({"chunk": "", "type": "START"})
         yield json.dumps({"chunk": cancel, "type": "CANCEL"})
@@ -381,7 +410,9 @@ def test_a_cancelled_answer_ends_the_request_with_its_outcome(monkeypatch, cance
                 chat_sequence_number=1,
                 rag_configuration={},
                 llm_configuration={},
-                guardrails_configuration={},
+                guardrails_configuration={
+                    "output_guardrail": {"output_guardrail_type": guardrail_type}
+                },
                 opensearch_host="http://os",
                 grpc_host_embedding="em:9000",
                 grpc_host_datasource="ds:9000",

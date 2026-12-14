@@ -143,6 +143,7 @@ def test_every_field_and_json_key_reaches_its_output_key():
                 "input_guardrail_aws_bedrock": {"guardrail_id": "in-bedrock"},
                 "input_guardrail_google_model_armor": {"template_id": "in-armor"},
                 "input_guardrail_openai_moderation": {"model": "in-moderation"},
+                "input_guardrail_default_response": "",
             },
             "output_guardrail": {
                 "enable_output_guardrail": False,
@@ -157,6 +158,7 @@ def test_every_field_and_json_key_reaches_its_output_key():
                 "scope_gate_prefix_chars": 600,
                 "scope_gate_domain_description": "corsi Liferay",
                 "scope_gate_redirect_message": "Solo corsi Liferay.",
+                "output_guardrail_default_response": "",
             },
             "guardrail_categories": ["violence", "hate"],
         },
@@ -202,6 +204,7 @@ def test_an_empty_json_config_yields_the_defaults():
                 "input_guardrail_aws_bedrock": {},
                 "input_guardrail_google_model_armor": {},
                 "input_guardrail_openai_moderation": {},
+                "input_guardrail_default_response": "",
             },
             "output_guardrail": {
                 "enable_output_guardrail": True,
@@ -217,6 +220,7 @@ def test_an_empty_json_config_yields_the_defaults():
                 "scope_gate_redirect_message": (
                     "Posso aiutarti solo su temi di questo dominio."
                 ),
+                "output_guardrail_default_response": "",
             },
             "guardrail_categories": [],
         },
@@ -339,7 +343,9 @@ EQUIVALENT_JSON_CONFIG = {
     "scope_gate_redirect_message": "Solo corsi Liferay.",
     "enable_intent_detection": False,
     "domain_threshold": 0.9,
-    "guardrail_categories": [{"name": "violence", "description": "violenza"}],
+    "guardrail_categories": [
+        {"name": "violence", "description": "violenza", "response": ""}
+    ],
     "max_iterations": 2,
     "enable_verifier": True,
     "parallel_discovery": True,
@@ -573,8 +579,8 @@ def test_the_categories_of_the_tenant_win_over_the_json_config():
     configuration = _configuration_of(response)
 
     assert configuration["guardrails_configuration"]["guardrail_categories"] == [
-        {"name": "hate", "description": "odio"},
-        {"name": "violence", "description": "violenza"},
+        {"name": "hate", "description": "odio", "response": ""},
+        {"name": "violence", "description": "violenza", "response": ""},
     ]
 
 
@@ -648,3 +654,40 @@ def test_unset_instructions_stay_unset():
 
     assert configuration["orchestrator_prompt"] is None
     assert configuration["discovery_prompt"] is None
+
+
+def test_the_responses_of_the_guardrails_come_from_the_typed_fields():
+    response = _typed_response(
+        guardrailCategories=[
+            searcher_pb2.GuardrailCategory(
+                name="violence", description="violenza", response="Non posso."
+            )
+        ],
+        inputGuardrail=searcher_pb2.InputGuardrail(defaultResponse="Domanda bloccata."),
+        outputGuardrail=searcher_pb2.OutputGuardrail(
+            defaultResponse="Risposta bloccata."
+        ),
+    )
+
+    guardrails = _configuration_of(response)["guardrails_configuration"]
+
+    assert guardrails["guardrail_categories"][0]["response"] == "Non posso."
+    assert (
+        guardrails["input_guardrail"]["input_guardrail_default_response"]
+        == "Domanda bloccata."
+    )
+    assert (
+        guardrails["output_guardrail"]["output_guardrail_default_response"]
+        == "Risposta bloccata."
+    )
+
+
+def test_the_response_of_a_json_config_category_is_kept():
+    categories = [{"name": "violence", "description": "violenza", "response": "No."}]
+
+    configuration = _configuration_of(_response({"guardrail_categories": categories}))
+
+    guardrails = configuration["guardrails_configuration"]
+    assert guardrails["guardrail_categories"] == categories
+    assert guardrails["input_guardrail"]["input_guardrail_default_response"] == ""
+    assert guardrails["output_guardrail"]["output_guardrail_default_response"] == ""

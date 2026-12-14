@@ -134,7 +134,7 @@ def test_an_error_of_the_provider_is_not_a_pass(guardrail, monkeypatch):
 # --------------------------------------------------------------------------- #
 # The turn                                                                     #
 # --------------------------------------------------------------------------- #
-def _turn(monkeypatch, verdict):
+def _turn(monkeypatch, verdict, guardrails_configuration=ENABLED):
     calls = []
 
     async def fake_guardrail(**_):
@@ -172,7 +172,7 @@ def _turn(monkeypatch, verdict):
                 chat_id="c1",
                 user_id="u1",
                 chat_sequence_number=2,
-                guardrails_configuration=ENABLED,
+                guardrails_configuration=guardrails_configuration,
             )
         ]
 
@@ -188,6 +188,38 @@ def test_blocked_query_gets_only_the_guardrail_events(monkeypatch):
     ]
     assert calls == ["guardrail"]
     store.save_turn.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "verdict, expected",
+    [
+        # the response of the category, whatever the case of the verdict
+        ("violenza", "Niente violenza."),
+        # a provider that gives no category of the tenant
+        (guardrails.UNSAFE, "Domanda bloccata."),
+    ],
+)
+def test_blocked_query_gets_the_configured_response(monkeypatch, verdict, expected):
+    configured = {
+        "input_guardrail": {
+            **ENABLED["input_guardrail"],
+            "input_guardrail_default_response": "Domanda bloccata.",
+        },
+        "guardrail_categories": [
+            {
+                "name": "VIOLENZA",
+                "description": "atti violenti",
+                "response": "Niente violenza.",
+            }
+        ],
+    }
+
+    events, _, _ = _turn(monkeypatch, verdict, configured)
+
+    assert events == [
+        {"chunk": expected, "type": "GUARDRAIL"},
+        {"chunk": "", "type": "END"},
+    ]
 
 
 @pytest.mark.parametrize("verdict", [guardrails.SAFE, None])

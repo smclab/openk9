@@ -75,6 +75,7 @@ def _stream(
     message=MESSAGE,
     pieces=None,
     interval=CHUNK_INTERVAL_CHARS,
+    output_guardrail_response=None,
 ):
     checks, posted = [], []
 
@@ -103,6 +104,7 @@ def _stream(
                 scope_check=scope_check,
                 scope_gate_prefix_chars=prefix_chars,
                 scope_gate_redirect_message="Solo temi del dominio.",
+                output_guardrail_response=output_guardrail_response,
             )
         ]
 
@@ -146,6 +148,25 @@ def test_type_1_blocked_answer_sends_no_text():
 
     assert _types(events) == ["STATUS", "START", "CANCEL"]
     assert events[-1]["chunk"] == OUTPUT_GUARDRAIL_CANCEL_MESSAGE
+    assert posted == []
+
+
+@pytest.mark.parametrize("guardrail_type", [1, 2])
+def test_a_blocked_answer_gets_the_response_of_its_category(guardrail_type):
+    categories = []
+
+    def response(category):
+        categories.append(category)
+        return f"Bloccata per {category}."
+
+    events, _, posted = _stream(
+        guardrail_type=guardrail_type,
+        outcome="HATE",
+        output_guardrail_response=response,
+    )
+
+    assert events[-1] == {"chunk": "Bloccata per HATE.", "type": "CANCEL"}
+    assert categories == ["HATE"]
     assert posted == []
 
 

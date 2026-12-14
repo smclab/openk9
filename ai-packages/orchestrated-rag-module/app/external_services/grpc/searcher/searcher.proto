@@ -346,6 +346,8 @@ message InputGuardrail {
   double threshold = 2;
   // Unset: the LLM of the tenant classifies, with the guardrail categories.
   GuardrailProviderConfig provider = 3;
+  // Empty: the fixed message of the module.
+  string defaultResponse = 4;
 }
 
 message OutputGuardrail {
@@ -359,6 +361,8 @@ message OutputGuardrail {
   int32 scopeGatePrefixChars = 6;
   string scopeGateDomainDescription = 7;
   string scopeGateRedirectMessage = 8;
+  // Empty: the fixed message of the module.
+  string defaultResponse = 9;
 }
 
 // The numbers are the output_guardrail_type of the jsonConfig.
@@ -399,6 +403,8 @@ message GuardrailProviderConfig {
 message GuardrailCategory {
   string name = 1;
   string description = 2;
+  // Empty: the defaultResponse of the guardrail that blocks.
+  string response = 3;
 }
 
 message IntentDomain {

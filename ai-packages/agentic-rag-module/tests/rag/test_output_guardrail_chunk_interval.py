@@ -66,6 +66,8 @@ def _graph(guardrail_type, chunk_texts, verdicts, interval=2):
     graph.graph.stream replays the llm_response chunks, and
     _llm_output_guardrail returns the given verdicts in order."""
     graph = RagGraph.__new__(RagGraph)
+    graph.guardrails_configuration = {}
+    graph.input_guardrail = {}
     graph.output_guardrail = {"enable_output_guardrail": True}
     graph.output_guardrail_type = guardrail_type
     graph.output_guardrail_chunk_interval = interval
@@ -277,3 +279,34 @@ def test_rate_limit_is_reported_as_error(guardrail_type):
     assert events == [
         {"chunk": "Rate limit exceeded. Try again later.", "type": "ERROR"}
     ]
+
+
+@pytest.mark.parametrize(
+    "guardrail_type, verdicts",
+    [
+        (1, ["VIOLENCE"]),
+        (1, ["NONE", "VIOLENCE"]),
+        (2, ["VIOLENCE"]),
+        (2, ["NONE", "VIOLENCE"]),
+    ],
+)
+def test_blocked_answer_gets_the_response_of_its_category(guardrail_type, verdicts):
+    graph = _graph(guardrail_type, ["a", "b", "c"], verdicts)
+    graph.guardrails_configuration = {
+        "guardrail_categories": [
+            {"name": "violence", "description": "", "response": "Niente violenza."}
+        ]
+    }
+
+    events = _events(graph)
+
+    assert events[-1] == {"chunk": "Niente violenza.", "type": "CANCEL"}
+
+
+def test_blocked_answer_without_category_response_gets_the_default():
+    graph = _graph(1, ["a", "b", "c"], ["UNSAFE"])
+    graph.output_guardrail["output_guardrail_default_response"] = "Bloccata."
+
+    events = _events(graph)
+
+    assert events[-1] == {"chunk": "Bloccata.", "type": "CANCEL"}

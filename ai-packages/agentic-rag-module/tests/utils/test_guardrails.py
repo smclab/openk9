@@ -21,7 +21,7 @@ from unittest.mock import patch
 
 import pytest
 
-from app.utils.guardrails import GuardrailType, initialize_guardrail
+from app.utils.guardrails import GuardrailType, guardrail_response, initialize_guardrail
 
 AWS_BEDROCK_CONFIGURATION = {
     "api_key": "aws-api-key",
@@ -177,3 +177,39 @@ def test_invalid_guardrail_type_configuration_key_raises_value_error():
 
     with pytest.raises(ValueError, match="invalid guardrail_type 'unknown_provider'"):
         initialize_guardrail(configuration)
+
+
+CATEGORIES = [
+    {
+        "name": "system_prompt_leakage",
+        "description": "",
+        "response": "Niente istruzioni.",
+    },
+    {"name": "VIOLENZA", "description": "", "response": ""},
+]
+
+
+@pytest.mark.parametrize(
+    "category, default_response, expected",
+    [
+        # the response of the category, whatever the case of its name
+        ("SYSTEM_PROMPT_LEAKAGE", "Bloccata.", "Niente istruzioni."),
+        (" system_prompt_leakage\n", "", "Niente istruzioni."),
+        # a category without response, an unknown one, a provider without categories
+        ("VIOLENZA", "Bloccata.", "Bloccata."),
+        ("ALTRO", "Bloccata.", "Bloccata."),
+        ("UNSAFE", "Bloccata.", "Bloccata."),
+        (None, "Bloccata.", "Bloccata."),
+        # nothing configured: the fixed message
+        ("VIOLENZA", "", "Fisso."),
+        ("VIOLENZA", None, "Fisso."),
+    ],
+)
+def test_the_response_of_a_block(category, default_response, expected):
+    assert (
+        guardrail_response(CATEGORIES, default_response, category, "Fisso.") == expected
+    )
+
+
+def test_without_categories_the_default_response_is_used():
+    assert guardrail_response(None, "Bloccata.", "VIOLENZA", "Fisso.") == "Bloccata."

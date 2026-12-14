@@ -192,6 +192,18 @@ def _named_entries(entries):
     return [{"name": entry.name, "description": entry.description} for entry in entries]
 
 
+def _guardrail_categories(entries):
+    """Guardrail categories of the tenant, with the response shown when one blocks."""
+    return [
+        {
+            "name": entry.name,
+            "description": entry.description,
+            "response": entry.response,
+        }
+        for entry in entries
+    ]
+
+
 def get_rag_configuration(grpc_host, tenant_id, rag_type):
     """
     Retrieve RAG (Retrieval-Augmented Generation) configuration from gRPC service.
@@ -350,6 +362,7 @@ def get_rag_configuration(grpc_host, tenant_id, rag_type):
                 "enable_input_guardrail": section.enabled,
                 "input_guardrail_threshold": section.threshold,
                 **_guardrail_provider(section, "input"),
+                "input_guardrail_default_response": section.defaultResponse,
             }
         else:
             input_guardrail = {
@@ -371,6 +384,8 @@ def get_rag_configuration(grpc_host, tenant_id, rag_type):
                 "input_guardrail_openai_moderation": json_config.get(
                     "input_guardrail_openai_moderation", {}
                 ),
+                # the jsonConfig has no default response: the fixed message
+                "input_guardrail_default_response": "",
             }
 
         if response.HasField("outputGuardrail"):
@@ -386,6 +401,7 @@ def get_rag_configuration(grpc_host, tenant_id, rag_type):
                 "scope_gate_prefix_chars": section.scopeGatePrefixChars,
                 "scope_gate_domain_description": section.scopeGateDomainDescription,
                 "scope_gate_redirect_message": section.scopeGateRedirectMessage,
+                "output_guardrail_default_response": section.defaultResponse,
             }
         else:
             output_guardrail = {
@@ -422,6 +438,7 @@ def get_rag_configuration(grpc_host, tenant_id, rag_type):
                     "scope_gate_redirect_message",
                     "Posso aiutarti solo su temi di questo dominio.",
                 ),
+                "output_guardrail_default_response": "",
             }
 
         if response.HasField("intentDetection"):
@@ -438,7 +455,7 @@ def get_rag_configuration(grpc_host, tenant_id, rag_type):
             domain_threshold = json_config.get("domain_threshold", 0.7)
             llm_candidates = None
 
-        guardrail_categories = _named_entries(
+        guardrail_categories = _guardrail_categories(
             response.guardrailCategories
         ) or json_config.get("guardrail_categories", [])
 

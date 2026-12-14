@@ -162,6 +162,19 @@ def delivered_context(deps: AgenticDeps) -> str:
     )
 
 
+def input_guardrail_response(guardrails_configuration, category=None) -> str:
+    """The text shown when the input guardrail blocks, for ``category``."""
+    configuration = guardrails_configuration or {}
+    return guardrails.guardrail_response(
+        configuration.get("guardrail_categories"),
+        (configuration.get("input_guardrail") or {}).get(
+            "input_guardrail_default_response"
+        ),
+        category,
+        GUARDRAIL_VIOLATION_MESSAGE,
+    )
+
+
 def output_guardrail_options(guardrails_configuration, *, search_text: str, deps) -> dict:
     """The options of :func:`streaming.stream_answer` for the output guardrail of the tenant:
     none when it is disabled."""
@@ -197,6 +210,12 @@ def output_guardrail_options(guardrails_configuration, *, search_text: str, deps
         "scope_gate_prefix_chars": output_config.get("scope_gate_prefix_chars", 250),
         "scope_gate_redirect_message": output_config.get(
             "scope_gate_redirect_message", SCOPE_GATE_REDIRECT_MESSAGE
+        ),
+        "output_guardrail_response": lambda category: guardrails.guardrail_response(
+            guardrails_configuration.get("guardrail_categories"),
+            output_config.get("output_guardrail_default_response"),
+            category,
+            streaming.OUTPUT_GUARDRAIL_CANCEL_MESSAGE,
         ),
     }
 
@@ -364,7 +383,14 @@ async def run_turn(
             deps=deps,
         )
         if verdict not in (None, guardrails.SAFE):
-            yield json.dumps({"chunk": GUARDRAIL_VIOLATION_MESSAGE, "type": "GUARDRAIL"})
+            yield json.dumps(
+                {
+                    "chunk": input_guardrail_response(
+                        guardrails_configuration, verdict
+                    ),
+                    "type": "GUARDRAIL",
+                }
+            )
             yield json.dumps({"chunk": "", "type": "END"})
             return
 
@@ -599,6 +625,9 @@ async def get_agentic_rag(
     outcome = "COMPLETED"
     error = None
     deps = None
+    output_guardrail_type = (
+        (guardrails_configuration or {}).get("output_guardrail") or {}
+    ).get("output_guardrail_type", 1)
     context = log_context(tenant_id=tenant_id, user_id=user_id, chat_id=chat_id)
     logger.info(
         f"[request] start rag_type={rag_type} "
@@ -720,8 +749,10 @@ async def get_agentic_rag(
                 elif parsed["type"] == "GUARDRAIL":
                     outcome = "BLOCKED_INPUT"
                 elif parsed["type"] == "CANCEL":
-                    blocked = parsed["chunk"] == streaming.OUTPUT_GUARDRAIL_CANCEL_MESSAGE
-                    outcome = "BLOCKED_OUTPUT" if blocked else "OFF_SCOPE"
+                    # only the scope gate (type 3) cancels an answer off scope
+                    outcome = (
+                        "OFF_SCOPE" if output_guardrail_type == 3 else "BLOCKED_OUTPUT"
+                    )
                 yield event
 
         except Exception as e:  # noqa: BLE001
@@ -737,7 +768,12 @@ async def get_agentic_rag(
             if any(marker in detail for marker in CONTENT_POLICY_MARKERS):
                 outcome = "BLOCKED_OUTPUT"
                 logger.warning(f"[output_guardrail] BLOCKED by provider content policy {context}")
-                yield json.dumps({"chunk": GUARDRAIL_VIOLATION_MESSAGE, "type": "GUARDRAIL"})
+                yield json.dumps(
+                    {
+                        "chunk": input_guardrail_response(guardrails_configuration),
+                        "type": "GUARDRAIL",
+                    }
+                )
                 yield json.dumps({"chunk": "", "type": "END"})
                 return
             if "rate_limit" in detail or "429" in detail:

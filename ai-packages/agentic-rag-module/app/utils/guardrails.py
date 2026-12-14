@@ -31,6 +31,10 @@ from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
 
+#: The CANCEL text of an answer blocked by the output guardrail, when nothing is
+#: configured for it.
+OUTPUT_GUARDRAIL_MESSAGE = "Inappropriate content"
+
 
 class GuardrailType(Enum):
     AWS_BEDROCK = "aws_bedrock"
@@ -238,3 +242,17 @@ def initialize_guardrail(configuration, guardrail_type=None):
     logger.debug(f"[guardrails] initialized provider={guardrail_type}")
 
     return guardrail
+
+
+def guardrail_response(categories, default_response, category, fallback):
+    """The text shown to the user when a guardrail blocks.
+
+    The response of the blocking ``category`` (its name compared case-insensitively),
+    else the ``default_response`` of the guardrail, else ``fallback``. A provider
+    that gives no category of the tenant (``UNSAFE``) gets the default.
+    """
+    name = (category or "").strip().upper()
+    for entry in categories or []:
+        if (entry.get("name") or "").strip().upper() == name and entry.get("response"):
+            return entry["response"]
+    return default_response or fallback
