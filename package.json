@@ -37,6 +37,7 @@
     "**/graphql-config/minimatch": "^4.2.5",
     "**/lerna/js-yaml": "^4.3.2",
     "**/lerna/minimatch": "^3.1.4",
+    "**/moment": "2.31.0",
     "**/nx/minimatch": "^9.0.7",
     "**/styled-components/postcss": "^8.5.18",
     "@emotion/react": "11.14.0",
