@@ -44,6 +44,9 @@ def _output_guardrail_graph(verdict):
     graph.user_id = None
     graph.chat_id = "abc123"
     graph.opensearch_host = "http://localhost:9200"
+    graph.open_search_client = MagicMock()
+    graph.guardrail_index_exists = None
+    graph.guardrail_index_warned = set()
     graph.configuration = {
         "tenant_id": "litwick",
         "grpc_host_datasource": "datasource:50051",
@@ -173,3 +176,30 @@ def test_provider_invocation_failure_is_reported_as_an_error(caplog):
     assert "[output_guardrail] provider invocation failed" in reported
     assert "provider=google_model_armor_response" in reported
     assert "quota exceeded" in reported
+
+
+def test_a_missing_guardrail_index_is_reported_once_per_turn(caplog):
+    # The output guardrail runs on every interval of the stream and on the
+    # tail: the missing index is worth one WARNING, not one per check.
+    graph = _output_guardrail_graph("VIOLENCE/WEAPONS")
+    graph.open_search_client.indices.exists.return_value = False
+
+    with (
+        patch("app.rag.agentic_rag.OpenSearchGuardrailDocumentsRetriever") as retriever,
+        caplog.at_level(logging.INFO, logger="app"),
+    ):
+        verdicts = [
+            graph._llm_output_guardrail(ANSWER, stage)
+            for stage in ("chunk_interval", "chunk_interval", "final_tail")
+        ]
+
+    assert verdicts == ["NONE", "NONE", "NONE"]
+    retriever.assert_not_called()
+    graph.llm.assert_not_called()
+    graph.open_search_client.indices.exists.assert_called_once()
+
+    missing = _messages(caplog, logging.WARNING)
+    assert len(missing) == 1
+    assert "[output_guardrail] index missing" in missing[0]
+    assert "index=litwick-guardrails-documents-index" in missing[0]
+    assert "tenant_id=litwick" in missing[0]

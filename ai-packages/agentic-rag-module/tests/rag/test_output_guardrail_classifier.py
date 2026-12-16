@@ -45,6 +45,9 @@ def _graph(provider="none", llm_content="NONE", categories=""):
     graph.user_id = None
     graph.chat_id = None
     graph.opensearch_host = "http://localhost:9200"
+    graph.open_search_client = MagicMock()
+    graph.guardrail_index_exists = None
+    graph.guardrail_index_warned = set()
     graph.configuration = {
         "tenant_id": "tenant-1",
         "grpc_host_datasource": "datasource:50051",

@@ -42,6 +42,9 @@ def _guardrail_graph(enabled=True):
     graph.user_id = "user-1"
     graph.chat_id = "abc123"
     graph.opensearch_host = "http://localhost:9200"
+    graph.open_search_client = MagicMock()
+    graph.guardrail_index_exists = None
+    graph.guardrail_index_warned = set()
     graph.configuration = {
         "media": None,
         "tenant_id": "litwick",
@@ -211,3 +214,62 @@ def test_a_flagged_query_is_not_reported_as_an_error(caplog):
         assert graph._llm_input_guardrail(QUERY) == "UNSAFE"
 
     assert [r for r in caplog.records if r.levelno == logging.ERROR] == []
+
+
+def test_a_missing_guardrail_index_is_reported_as_a_warning(caplog):
+    # Without the tenant index nothing can be blocked, so the query passes as
+    # before, but the log no longer reads like a legitimate query.
+    graph = _guardrail_graph()
+    graph.open_search_client.indices.exists.return_value = False
+
+    with caplog.at_level(logging.INFO, logger="app"):
+        state = _run_node(graph, [])
+
+    assert state.guardrail_check is False
+    graph._llm_input_guardrail.assert_not_called()
+
+    missing = _messages(caplog, logging.WARNING)
+    assert len(missing) == 1
+    assert "[input_guardrail] index missing" in missing[0]
+    assert "index=litwick-guardrails-documents-index" in missing[0]
+    assert "tenant_id=litwick" in missing[0]
+    assert "chat_id=abc123" in missing[0]
+    assert any("PASSED outcome=NONE" in m for m in _messages(caplog, logging.INFO))
+
+
+def test_an_existing_index_with_nothing_close_produces_no_warning(caplog):
+    graph = _guardrail_graph()
+    graph.open_search_client.indices.exists.return_value = True
+
+    with caplog.at_level(logging.INFO, logger="app"):
+        _run_node(graph, [])
+
+    assert _messages(caplog, logging.WARNING) == []
+
+
+def test_a_disabled_guardrail_does_not_look_for_the_index(caplog):
+    graph = _guardrail_graph(enabled=False)
+
+    with caplog.at_level(logging.INFO, logger="app"):
+        _run_node(graph, [])
+
+    graph.open_search_client.indices.exists.assert_not_called()
+    assert _messages(caplog, logging.WARNING) == []
+
+
+def test_both_guardrails_share_one_lookup_and_warn_once_each(caplog):
+    graph = _guardrail_graph()
+    graph.open_search_client.indices.exists.return_value = False
+
+    with caplog.at_level(logging.INFO, logger="app"):
+        _run_node(graph, [])
+        verdict = graph._llm_output_guardrail("una risposta", "chunk_interval")
+
+    assert verdict == "NONE"
+    graph.open_search_client.indices.exists.assert_called_once_with(
+        index="litwick-guardrails-documents-index"
+    )
+    missing = _messages(caplog, logging.WARNING)
+    assert len(missing) == 2
+    assert "[input_guardrail] index missing" in missing[0]
+    assert "[output_guardrail] index missing" in missing[1]

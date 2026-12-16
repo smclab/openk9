@@ -41,6 +41,9 @@ def _graph(media, query):
     graph.tenant_id = "tenant-1"
     graph.reformulate = True
     graph.opensearch_host = "http://localhost:9200"
+    graph.open_search_client = MagicMock()
+    graph.guardrail_index_exists = None
+    graph.guardrail_index_warned = set()
     graph.llm = MagicMock()
     graph.utility_llm = MagicMock()
     graph.answer_only_with_context = True

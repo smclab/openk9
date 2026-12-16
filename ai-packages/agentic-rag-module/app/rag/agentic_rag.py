@@ -566,6 +566,10 @@ class RagGraph:
         self.retrieve_citations = bool(configuration.get("retrieve_citations"))
         self.opensearch_host = configuration.get("opensearch_host")
         self.open_search_client = get_opensearch_client(self.opensearch_host)
+        # Whether the guardrail index exists is asked once per turn, and each
+        # guardrail warns about a missing one at most once.
+        self.guardrail_index_exists = None
+        self.guardrail_index_warned = set()
         self.guardrails_configuration = self.configuration.get(
             "guardrails_configuration"
         )
@@ -623,6 +627,36 @@ class RagGraph:
         }
 
         return " ".join(f"{key}={value}" for key, value in fields.items() if value)
+
+    @property
+    def guardrail_documents_index(self) -> str:
+        return f"{self.tenant_id}-guardrails-documents-index"
+
+    def _guardrail_index_exists(self, guardrail: str) -> bool:
+        """Tell whether the tenant has a guardrail index to search.
+
+        Without one an enabled guardrail lets everything through, which reads
+        in the log just like a legitimate query: a WARNING names the missing
+        index instead, once per turn for each guardrail.
+        """
+        if self.guardrail_index_exists is None:
+            self.guardrail_index_exists = bool(
+                self.open_search_client.indices.exists(
+                    index=self.guardrail_documents_index
+                )
+            )
+
+        if (
+            not self.guardrail_index_exists
+            and guardrail not in self.guardrail_index_warned
+        ):
+            self.guardrail_index_warned.add(guardrail)
+            logger.warning(
+                f"[{guardrail}] index missing, nothing can be blocked "
+                f"index={self.guardrail_documents_index} {self._log_context()}"
+            )
+
+        return self.guardrail_index_exists
 
     def _load_domain_from_checkpoints(self) -> List[Any]:
         """Load messages from OpenSearch checkpoints"""
@@ -874,6 +908,9 @@ class RagGraph:
         logger.debug(
             f"[output_guardrail] check stage={stage} chars={len(result_answer)}"
         )
+        if not self._guardrail_index_exists("output_guardrail"):
+            return "NONE"
+
         embedding_model_configuration = get_embedding_model_configuration(
             grpc_host=self.configuration.get("grpc_host_datasource"),
             tenant_id=self.configuration.get("tenant_id"),
@@ -883,7 +920,7 @@ class RagGraph:
             opensearch_host=self.opensearch_host,
             grpc_host_embedding=self.configuration.get("grpc_host_embedding"),
             embedding_model_configuration=embedding_model_configuration,
-            uploaded_documents_index=f"{self.tenant_id}-guardrails-documents-index",
+            uploaded_documents_index=self.guardrail_documents_index,
             retrieve_type="KNN",
             search_text=result_answer,
         )
@@ -1134,6 +1171,14 @@ class RagGraph:
                 f"{content_fingerprint('query', query)} {self._log_context()}"
                 + debug_extra(logger, query=query)
             )
+
+            if not self._guardrail_index_exists("input_guardrail"):
+                logger.info(
+                    f"[input_guardrail] PASSED outcome=NONE document_id=None "
+                    f"score=None {self._log_context()}"
+                )
+                return state
+
             embedding_model_configuration = get_embedding_model_configuration(
                 grpc_host=self.configuration.get("grpc_host_datasource"),
                 tenant_id=self.configuration.get("tenant_id"),
@@ -1143,9 +1188,7 @@ class RagGraph:
                 opensearch_host=self.opensearch_host,
                 grpc_host_embedding=self.configuration.get("grpc_host_embedding"),
                 embedding_model_configuration=embedding_model_configuration,
-                uploaded_documents_index=(
-                    f"{self.tenant_id}-guardrails-documents-index"
-                ),
+                uploaded_documents_index=self.guardrail_documents_index,
                 retrieve_type="KNN",
                 search_text=query,
             )
