@@ -132,7 +132,7 @@ async def run_evaluations(
 
     async def judge(output_type, prompt):
         agent = Agent(model, name="evaluation_judge", output_type=output_type)
-        return (await agent.run(prompt, usage=deps.usage)).output
+        return (await agent.run(prompt, usage=deps.usage, conversation_id=deps.chat_id)).output
 
     documents = [
         (document_id, deps.discovered.get(document_id, {}).get("content", ""))

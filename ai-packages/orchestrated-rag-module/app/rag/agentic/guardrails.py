@@ -139,7 +139,7 @@ def build_output_instruction(categories: Optional[str]) -> str:
 
 
 async def classify_with_llm(
-    model, instruction: str, text: str, *, model_settings=None, usage=None
+    model, instruction: str, text: str, *, model_settings=None, usage=None, conversation_id=None
 ) -> str:
     """The category the model gives to ``text``, or ``NONE`` for an empty answer."""
     from pydantic_ai import Agent
@@ -151,7 +151,7 @@ async def classify_with_llm(
         system_prompt=instruction,
         model_settings=model_settings,
     )
-    result = await agent.run(text, usage=usage)
+    result = await agent.run(text, usage=usage, conversation_id=conversation_id)
     return (result.output or "").strip() or SAFE
 
 
@@ -164,7 +164,7 @@ def check_openai_moderation(config: dict, text: str) -> str:
     return UNSAFE if response.results[0].flagged else SAFE
 
 
-async def check_bedrock(config: dict, instruction: str, text: str) -> str:
+async def check_bedrock(config: dict, instruction: str, text: str, conversation_id=None) -> str:
     """AWS Bedrock as a classifier on the category prompt, with the guardrail policy of the
     tenant on top. When the policy steps in, Bedrock answers with its block message, which is
     not ``NONE`` and so blocks the query, as in agentic-rag-module."""
@@ -183,7 +183,9 @@ async def check_bedrock(config: dict, instruction: str, text: str) -> str:
             "guardrailVersion": config.get("guardrail_version"),
         }
     )
-    return await classify_with_llm(model, instruction, text, model_settings=settings)
+    return await classify_with_llm(
+        model, instruction, text, model_settings=settings, conversation_id=conversation_id
+    )
 
 
 async def check_model_armor(config: dict, text: str, *, response: bool = False) -> str:
@@ -233,7 +235,13 @@ async def check_model_armor(config: dict, text: str, *, response: bool = False) 
 
 
 async def classify_input(
-    *, input_guardrail: dict, categories: Optional[str], model, query: str, usage=None
+    *,
+    input_guardrail: dict,
+    categories: Optional[str],
+    model,
+    query: str,
+    usage=None,
+    conversation_id=None,
 ):
     """The category of ``query`` for the provider of the tenant."""
     provider = input_guardrail.get("input_guardrail_provider")
@@ -242,6 +250,7 @@ async def classify_input(
             input_guardrail.get("input_guardrail_aws_bedrock") or {},
             build_input_instruction(categories),
             query,
+            conversation_id=conversation_id,
         )
     if provider == GuardrailType.GOOGLE_MODEL_ARMOR.value:
         return await check_model_armor(
@@ -254,11 +263,23 @@ async def classify_input(
             input_guardrail.get("input_guardrail_openai_moderation") or {},
             query,
         )
-    return await classify_with_llm(model, build_input_instruction(categories), query, usage=usage)
+    return await classify_with_llm(
+        model,
+        build_input_instruction(categories),
+        query,
+        usage=usage,
+        conversation_id=conversation_id,
+    )
 
 
 async def classify_output(
-    *, output_guardrail: dict, categories: Optional[str], model, answer: str, usage=None
+    *,
+    output_guardrail: dict,
+    categories: Optional[str],
+    model,
+    answer: str,
+    usage=None,
+    conversation_id=None,
 ):
     """The category of ``answer`` for the provider of the tenant."""
     provider = output_guardrail.get("output_guardrail_provider")
@@ -267,6 +288,7 @@ async def classify_output(
             output_guardrail.get("output_guardrail_aws_bedrock") or {},
             build_output_instruction(categories),
             answer,
+            conversation_id=conversation_id,
         )
     if provider == GuardrailType.GOOGLE_MODEL_ARMOR_RESPONSE.value:
         return await check_model_armor(
@@ -281,7 +303,11 @@ async def classify_output(
             answer,
         )
     return await classify_with_llm(
-        model, build_output_instruction(categories), answer, usage=usage
+        model,
+        build_output_instruction(categories),
+        answer,
+        usage=usage,
+        conversation_id=conversation_id,
     )
 
 
@@ -338,6 +364,7 @@ async def input_guardrail(
             model=model,
             query=query,
             usage=deps.usage,
+            conversation_id=deps.chat_id,
         )
     if outcome != SAFE:
         logger.warning(
@@ -377,6 +404,7 @@ async def output_guardrail(
         model=model,
         answer=answer,
         usage=deps.usage,
+        conversation_id=deps.chat_id,
     )
     if outcome and outcome != SAFE:
         context = log_context(
@@ -441,7 +469,9 @@ async def scope_gate(
         context_text=context_text,
         answer_prefix=answer_prefix,
     )
-    result = await Agent(model, name="scope_gate", output_type=str).run(prompt, usage=deps.usage)
+    result = await Agent(model, name="scope_gate", output_type=str).run(
+        prompt, usage=deps.usage, conversation_id=deps.chat_id
+    )
     verdict = "OFF_SCOPE" if "OFF_SCOPE" in (result.output or "").upper() else "VALID"
     context = log_context(tenant_id=deps.tenant_id, user_id=deps.user_id, chat_id=deps.chat_id)
     if verdict == "OFF_SCOPE":

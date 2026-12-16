@@ -290,7 +290,7 @@ async def run_discovery(
         prompt = f"{request.question}\n\nHints from orchestrator: {request.hints}"
 
     logger.debug(f"[discovery] run q={request.question!r}")
-    result = await agent.run(prompt, deps=deps, usage=usage)
+    result = await agent.run(prompt, deps=deps, usage=usage, conversation_id=deps.chat_id)
     output = result.output
 
     # accumula i candidati ricchi (score/title/url/domain) per risolvere used_document_ids →

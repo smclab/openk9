@@ -110,7 +110,9 @@ def _format_domains(intent_domains: list[dict]) -> str:
     )
 
 
-async def classify_domain_with_llm(model, query: str, candidates, usage=None) -> List[str]:
+async def classify_domain_with_llm(
+    model, query: str, candidates, usage=None, conversation_id=None
+) -> List[str]:
     """The domains the model gives to ``query`` among ``candidates``, the domains of the
     tenant as name and description. A name that is not among them is dropped: as a filter
     it would match no document."""
@@ -122,7 +124,7 @@ async def classify_domain_with_llm(model, query: str, candidates, usage=None) ->
         output_type=Domain,
         system_prompt=DOMAIN_INSTRUCTION.format(possible_domains=_format_domains(candidates)),
     )
-    result = await agent.run(query, usage=usage)
+    result = await agent.run(query, usage=usage, conversation_id=conversation_id)
     answer = result.output.domain or []
     names = {d["name"] for d in candidates}
     domains = [d for d in answer if d in names]
@@ -187,7 +189,11 @@ async def detect_domains(*, query: str, deps: AgenticDeps) -> tuple[list[str], l
         )
         if candidates:
             detected = await classify_domain_with_llm(
-                deps.orchestrator_model, query, candidates, usage=deps.usage
+                deps.orchestrator_model,
+                query,
+                candidates,
+                usage=deps.usage,
+                conversation_id=deps.chat_id,
             )
         source = "llm"
     logger.info(f"[input_domain] domain={detected or None} source={source} {context}")

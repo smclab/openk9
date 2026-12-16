@@ -122,7 +122,7 @@ def test_output_prompt_looks_for_the_prompt_in_the_answer():
 def test_each_output_provider_gets_its_own_configuration(monkeypatch):
     seen = {}
 
-    async def fake_bedrock(config, instruction, text):
+    async def fake_bedrock(config, instruction, text, **_):
         seen["bedrock"] = (config, instruction)
         return "NONE"
 

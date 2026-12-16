@@ -73,7 +73,7 @@ def tenant(monkeypatch):
         state["calls"].append(("retrieve", kwargs))
         return state["documents"]
 
-    async def fake_classify(model, query, candidates, usage=None):
+    async def fake_classify(model, query, candidates, usage=None, **_):
         state["calls"].append(("llm", [d["name"] for d in candidates]))
         return state["llm"]
 

@@ -128,7 +128,7 @@ async def verify(
         f"Documents:\n{_render_documents(deps)}"
     )
     logger.debug(f"[verifier] verifica risposta per q={deps.question!r}")
-    result = await agent.run(prompt, deps=deps, usage=usage)
+    result = await agent.run(prompt, deps=deps, usage=usage, conversation_id=deps.chat_id)
     verdict = result.output
     failed = isinstance(verdict, VerificationFailed)
     # The verdict at INFO, the text of the claims only at DEBUG.

@@ -153,6 +153,13 @@ def test_a_turn_is_one_trace(monkeypatch, spans):
     assert json.loads(root.attributes["output.value"])["response"] == ANSWER
 
 
+def test_every_agent_of_the_turn_has_the_chat_as_its_conversation(monkeypatch, spans):
+    _request(monkeypatch, _model())
+
+    agents = [span for span in spans.get_finished_spans() if span.name.startswith("invoke_agent")]
+    assert {span.attributes["gen_ai.conversation.id"] for span in agents} == {"c1"}
+
+
 def test_a_failed_turn_leaves_its_trace_with_the_error(monkeypatch, spans):
     events = _request(monkeypatch, _model(fail=True))
 

@@ -95,7 +95,9 @@ CONTENT_POLICY_MARKERS = (
 )
 
 
-async def generate_title(model, question: str, answer: str, usage=None) -> str:
+async def generate_title(
+    model, question: str, answer: str, usage=None, conversation_id=None
+) -> str:
     """A short title for the first exchange of a chat."""
     from pydantic_ai import Agent
 
@@ -108,7 +110,9 @@ async def generate_title(model, question: str, answer: str, usage=None) -> str:
             "the user provides. Reply with the title only."
         ),
     )
-    result = await agent.run(f"User: {question}\nAI: {answer}", usage=usage)
+    result = await agent.run(
+        f"User: {question}\nAI: {answer}", usage=usage, conversation_id=conversation_id
+    )
     return (result.output or "").strip()
 
 
@@ -131,7 +135,7 @@ async def resolve_conversation_title(
     question, or the chat list would show the chat without one.
     """
     if enabled and chat_sequence_number == 1 and user_id and chat_id:
-        return await generate_title(model, question, answer, usage), True
+        return await generate_title(model, question, answer, usage, conversation_id=chat_id), True
     if chat_sequence_number == 1 and user_id:
         return question.strip('"'), False
     return None, False
@@ -245,7 +249,10 @@ async def media_only_turn(
         instructions=MEDIA_ONLY_QUERY_INSTRUCTION,
     )
     result = await agent.run(
-        f"Context:\n{documents}", message_history=message_history, usage=deps.usage
+        f"Context:\n{documents}",
+        message_history=message_history,
+        usage=deps.usage,
+        conversation_id=deps.chat_id,
     )
     output = OrchestratorOutput(status="ok", message=result.output, used_document_ids=document_ids)
 

@@ -523,6 +523,7 @@ async def stream_orchestrator(
             message_history=message_history,
             usage=spent,
             usage_limits=build_usage_limits(deps.rag_configuration),
+            conversation_id=deps.chat_id,
         ) as streamed:
             yield OrchestratorStream(streamed, deps)
     finally:
@@ -558,6 +559,7 @@ async def run_orchestrator(
             message_history=message_history,
             usage=spent,
             usage_limits=build_usage_limits(deps.rag_configuration),
+            conversation_id=deps.chat_id,
         )
     finally:
         deps.usage.incr(spent)
