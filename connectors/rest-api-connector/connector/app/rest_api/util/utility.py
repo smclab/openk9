@@ -186,7 +186,7 @@ def handle_response_content(response: requests.Response) -> HandleResponseConten
             elif any(ct_xml in content_type for ct_xml in ResponseContentTypes.XML):
                 dict_item = dict(xmltodict.parse(response.content))
             elif ResponseContentTypes.TEXT_PLAIN in content_type or ResponseContentTypes.TEXT_HTML in content_type:
-                dict_item = {response.text}
+                dict_item = response.text
             elif ResponseContentTypes.YAML in content_type:
                 dict_item = yaml.safe_load(response.content)
             elif ResponseContentTypes.CSV in content_type:
