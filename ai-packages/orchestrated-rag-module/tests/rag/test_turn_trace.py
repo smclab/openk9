@@ -36,6 +36,7 @@ from pydantic_ai import Agent
 from pydantic_ai.messages import ModelResponse, TextPart, ToolCallPart, ToolReturnPart
 from pydantic_ai.models.function import AgentInfo, DeltaToolCall, FunctionModel
 from pydantic_ai.models.instrumented import InstrumentationSettings
+from pydantic_ai.profiles import ModelProfile
 
 from app.rag import evaluations
 from app.rag.agentic import entrypoint
@@ -63,12 +64,12 @@ def _is_orchestrator(info: AgentInfo) -> bool:
 OUTPUT_ARGS = json.dumps({"status": "unanswerable", "message": ANSWER, "used_document_ids": []})
 
 
-def _model(fail=False):
+def _model(fail=False, error="model down"):
     """The orchestrator delegates one Discovery, which finds nothing; the title is text."""
 
     def function(messages, info: AgentInfo) -> ModelResponse:
         if fail:
-            raise RuntimeError("model down")
+            raise RuntimeError(error)
         if any("Unanswerable" in tool.name for tool in info.output_tools):
             unanswerable = next(t for t in info.output_tools if "Unanswerable" in t.name)
             return ModelResponse(parts=[ToolCallPart(unanswerable.name, {"reason": "nulla"})])
@@ -76,7 +77,7 @@ def _model(fail=False):
 
     async def stream_function(messages, info: AgentInfo):
         if fail:
-            raise RuntimeError("model down")
+            raise RuntimeError(error)
         if isinstance(messages[-1].parts[-1], ToolReturnPart):
             yield {0: DeltaToolCall(name=info.output_tools[0].name, json_args=OUTPUT_ARGS)}
         else:
@@ -161,6 +162,23 @@ def test_a_failed_turn_leaves_its_trace_with_the_error(monkeypatch, spans):
     assert root.status.status_code == StatusCode.ERROR
     assert any(event.name == "exception" for event in root.events)
     assert root.attributes["session.id"] == "c1"
+
+
+def test_a_turn_blocked_by_the_content_policy_is_not_an_error(monkeypatch, spans):
+    events = _request(monkeypatch, _model(fail=True, error="Error code: 400 content_filter"))
+
+    assert events[-2]["type"] == "GUARDRAIL"
+    root = _root(spans)
+    assert root.status.status_code != StatusCode.ERROR
+    assert any(event.name == "exception" for event in root.events)
+
+
+def test_a_turn_ended_early_with_an_error_event_is_an_error(monkeypatch, spans):
+    model = FunctionModel(lambda messages, info: None, profile=ModelProfile(supports_tools=False))
+    events = _request(monkeypatch, model)
+
+    assert events == [{"chunk": entrypoint.MODEL_WITHOUT_TOOLS_MESSAGE, "type": "ERROR"}]
+    assert _root(spans).status.status_code == StatusCode.ERROR
 
 
 def test_an_interrupted_turn_still_closes_its_root(monkeypatch, spans):

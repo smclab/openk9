@@ -496,6 +496,7 @@ async def get_agentic_rag(
     """
     started_at = time.monotonic()
     outcome = "COMPLETED"
+    error = None
     deps = None
     context = log_context(tenant_id=tenant_id, user_id=user_id, chat_id=chat_id)
     logger.info(
@@ -624,7 +625,7 @@ async def get_agentic_rag(
 
         except Exception as e:  # noqa: BLE001
             turn_span.record_exception(e)
-            turn_span.set_status(StatusCode.ERROR, f"{type(e).__name__}: {e}")
+            error = f"{type(e).__name__}: {e}"
             if isinstance(e, HTTPException) and e.status_code == 401:
                 # a refused request, not a fault of the module
                 logger.warning(f"[request] refused: {e.detail} {context}")
@@ -644,6 +645,11 @@ async def get_agentic_rag(
             # the detail of the exception stays in the logs
             yield json.dumps(error_event(e, UNEXPECTED_ERROR_MESSAGE))
         finally:
+            # the state of the root follows the outcome of the turn, exception or not: a turn
+            # blocked by the content policy of the provider is not an error, a turn that ends
+            # early with an ERROR event is
+            if outcome == "ERROR":
+                turn_span.set_status(StatusCode.ERROR, error)
             tokens = render_token_usage(deps and deps.usage, llm_configuration.get("model"))
             logger.info(
                 f"[request] end outcome={outcome} "
