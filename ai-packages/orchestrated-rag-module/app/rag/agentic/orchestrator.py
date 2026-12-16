@@ -457,7 +457,10 @@ async def _verdict_or_error(output: OrchestratorOutput, deps: AgenticDeps):
         return await verifier.verify(output=output, deps=deps, usage=deps.usage)
     except Exception as e:  # noqa: BLE001
         context = log_context(tenant_id=deps.tenant_id, user_id=deps.user_id, chat_id=deps.chat_id)
-        logger.warning(f"[orchestrator] verifier fallito, risposta non verificata: {e!r} {context}")
+        logger.warning(
+            f"[orchestrator] verifier fallito, risposta non verificata: {e!r} {context}",
+            exc_info=True,
+        )
         return None
 
 

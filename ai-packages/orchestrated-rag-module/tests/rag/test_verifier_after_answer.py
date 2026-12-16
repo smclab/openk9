@@ -27,9 +27,11 @@ DOCUMENT events come after the verdict.
 
 import asyncio
 import json
+import logging
 from contextlib import asynccontextmanager
 from unittest.mock import MagicMock
 
+import pytest
 from pydantic_ai.messages import ModelResponse, ToolCallPart
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 from pydantic_ai.models.test import TestModel
@@ -395,3 +397,28 @@ def test_a_verifier_failing_on_the_correction_leaves_it_not_verified(monkeypatch
     assert next(e for e in events if e["type"] == "REPLACE")["chunk"] == CORRECTED
     assert _verdict(events) == {"outcome": "verifier_error", "reason": None}
     assert store.save_turn.call_args.kwargs["response"] == CORRECTED
+
+
+def _verdict_or_error(monkeypatch, verify):
+    monkeypatch.setattr(orchestrator.verifier, "verify", verify)
+    output = OrchestratorOutput(status="ok", message=FIRST, used_document_ids=[])
+    return asyncio.run(orchestrator._verdict_or_error(output, _deps(enable_verifier=True)))
+
+
+def test_a_failed_verifier_logs_the_stack_trace(monkeypatch, caplog):
+    async def times_out(**_):
+        raise TimeoutError("verifier timeout")
+
+    with caplog.at_level(logging.WARNING, logger="app"):
+        assert _verdict_or_error(monkeypatch, times_out) is None
+
+    warning = next(r for r in caplog.records if r.levelno == logging.WARNING)
+    assert warning.exc_info and isinstance(warning.exc_info[1], TimeoutError)
+
+
+def test_a_cancelled_request_still_stops_the_turn(monkeypatch):
+    async def cancelled(**_):
+        raise asyncio.CancelledError()
+
+    with pytest.raises(asyncio.CancelledError):
+        _verdict_or_error(monkeypatch, cancelled)
