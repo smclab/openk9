@@ -44,6 +44,10 @@ class EmptyTextError(ValueError):
     """A text that gives no chunks, so no document: empty, or only spaces."""
 
 
+class VectorSizeError(ValueError):
+    """The index holds vectors of another size than the model of the tenant."""
+
+
 class DocumentKind(str, Enum):
     """The kinds of labelled documents, as named in the API paths."""
 
@@ -71,11 +75,20 @@ def ensure_index(client, kind: DocumentKind, index: str, vector_size: int):
     write with a dynamic mapping, where the vectors are plain lists of numbers
     that no KNN query can search. An index created by the older loaders has no
     label field, which is added as a keyword.
+
+    :raises VectorSizeError: if the index has vectors of another size, as after
+        a change of model: the documents have to be reindexed first
     """
     label_field = kind.label_field
     if client.indices.exists(index=index):
         mapping = client.indices.get_mapping(index=index)
         properties = next(iter(mapping.values()))["mappings"].get("properties", {})
+        indexed_size = properties.get("vector", {}).get("dimension")
+        if indexed_size and vector_size and indexed_size != vector_size:
+            raise VectorSizeError(
+                f"The documents have vectors of {indexed_size} numbers and the "
+                f"model of the tenant gives {vector_size}: reindex them first."
+            )
         if label_field not in properties:
             client.indices.put_mapping(
                 index=index,
@@ -247,6 +260,8 @@ def add_documents(
     more chunks, so more documents: the ids of all of them are returned.
 
     :raises EmptyTextError: if a text gives no chunks; nothing is indexed
+    :raises VectorSizeError: if the index has vectors of another size; nothing
+        is indexed
     """
     documents = []
     for text, label in texts:
@@ -294,6 +309,8 @@ def update_text(
 
     :raises opensearchpy.exceptions.NotFoundError: if the document is missing
     :raises EmptyTextError: if the new text gives no chunks; the document stays
+    :raises VectorSizeError: if the index has vectors of another size; the
+        document stays
     """
     source = client.get(index=index, id=document_id)["_source"]
     ids = add_documents(

@@ -1859,6 +1859,10 @@ def _empty_text(error: labelled_documents.EmptyTextError):
     )
 
 
+def _vector_size(error: labelled_documents.VectorSizeError):
+    return HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(error))
+
+
 def _document_not_found(document_id: str):
     return HTTPException(
         status_code=status.HTTP_404_NOT_FOUND,
@@ -1920,6 +1924,8 @@ def add_labelled_documents(
         )
     except labelled_documents.EmptyTextError as error:
         raise _empty_text(error)
+    except labelled_documents.VectorSizeError as error:
+        raise _vector_size(error)
     return {"ids": ids}
 
 
@@ -1969,6 +1975,8 @@ def update_labelled_document_text(
         raise _document_not_found(document_id)
     except labelled_documents.EmptyTextError as error:
         raise _empty_text(error)
+    except labelled_documents.VectorSizeError as error:
+        raise _vector_size(error)
     return {"ids": ids}
 
 
