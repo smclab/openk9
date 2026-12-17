@@ -165,6 +165,14 @@ class OrchestratorOutput(BaseModel):
             for key, raw in v.items()
         }
 
+    @field_validator("status", mode="before")
+    @classmethod
+    def error_is_an_answer(cls, v):
+        # a real failure is an exception, decided by the code: an "error" written by the model is
+        # an answer like any other, and goes to the Verifier. Turned into "ok" rather than
+        # refused, because a streamed run cannot ask the model to fix its output
+        return "ok" if v == "error" else v
+
 
 # Output dell'orchestratore con ``retrieve_citations`` attivo: la risposta porta i marcatori
 # ``[n]``. Chiesti solo nel prompt, il modello li scriveva di rado (0 risposte su 10 con
