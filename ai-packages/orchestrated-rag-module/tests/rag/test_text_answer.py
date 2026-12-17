@@ -34,7 +34,7 @@ from pydantic_ai.messages import ModelResponse, TextPart, ToolCallPart
 from pydantic_ai.models.function import AgentInfo, DeltaToolCall, FunctionModel
 
 from app.rag import evaluations
-from app.rag.agentic import citations, orchestrator
+from app.rag.agentic import citations, entrypoint, orchestrator
 from app.rag.agentic.contracts import VerificationOk
 from app.rag.agentic.deps import AgenticDeps
 from tests.rag.test_evaluation import spans  # noqa: F401 (fixture)
@@ -107,6 +107,17 @@ def test_a_text_answer_is_the_answer():
     assert len(calls) == 1  # no retry: the answer is generated once
 
 
+def test_without_quotes_a_text_answer_has_no_sources():
+    """Senza ``retrieve_citations`` il prompt non chiede i marcatori e ``cited_refs`` non li
+    legge: una risposta in testo non ha ``used_document_ids``, quindi nessuna fonte (#2779)."""
+    model, _ = _text_model(ANSWER)
+
+    output, refs, _ = _run(_deps(), model)
+
+    assert (output.status, output.message) == ("ok", ANSWER)
+    assert refs == []
+
+
 PREAMBLE = "Cerco nei documenti le informazioni richieste."
 
 
@@ -172,7 +183,8 @@ def test_a_text_answer_is_logged_and_left_on_the_span_of_the_turn(caplog, spans)
 
     with caplog.at_level(logging.INFO):
         _run(deps, model)
-    evaluations.record_turn(started_ns=1, question="q", response=ANSWER, deps=deps, used_rag=True)
+    with evaluations.start_turn(question="q", chat_id="c1", user_id="u1") as span:
+        evaluations.record_turn(span, question="q", response=ANSWER, deps=deps, used_rag=True)
 
     assert any("testo libero" in record.getMessage() for record in caplog.records)
     assert not any("retrieve_citations" in record.getMessage() for record in caplog.records)
@@ -181,7 +193,8 @@ def test_a_text_answer_is_logged_and_left_on_the_span_of_the_turn(caplog, spans)
 
 
 def test_a_structured_answer_leaves_no_text_flag_on_the_span(spans):  # noqa: F811
-    evaluations.record_turn(started_ns=1, question="q", response="r", deps=_deps(), used_rag=True)
+    with evaluations.start_turn(question="q", chat_id="c1", user_id="u1") as span:
+        evaluations.record_turn(span, question="q", response="r", deps=_deps(), used_rag=True)
 
     (span,) = spans.get_finished_spans()
     assert span.attributes["orchestrator.text_answer"] is False
@@ -216,8 +229,16 @@ def test_the_verifier_judges_a_text_answer(monkeypatch):
 
     monkeypatch.setattr(orchestrator.verifier, "verify", verify)
     model, _ = _text_model(ANSWER)
+    deps = _deps(enable_verifier=True)
 
-    output, _, _ = _run(_deps(enable_verifier=True), model)
+    output, refs, result = _run(deps, model)
+
+    # il Verifier gira dopo la risposta (#2784), dal cancello di entrypoint
+    async def verify_the_turn():
+        turn = {"output": output, "refs": refs, "result": result}
+        return [event async for event in entrypoint.verification_events(turn, deps=deps, guard={})]
+
+    asyncio.run(verify_the_turn())
 
     assert [o.message for o in judged] == [ANSWER]
     assert output.message == ANSWER

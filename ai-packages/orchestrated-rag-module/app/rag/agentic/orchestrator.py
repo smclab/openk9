@@ -426,10 +426,12 @@ _ORCHESTRATOR_OUTPUT = TypeAdapter(OrchestratorOutput)
 
 
 def _text_answer(ctx: RunContext[AgenticDeps], text: str) -> OrchestratorOutput:
-    """Risposta in testo invece che con ``final_result`` → ``OrchestratorOutput`` con status "ok":
-    le fonti vengono dai soli marcatori ``[n]``. Un testo che e' il JSON del formato si legge come
-    risposta strutturata; un testo vuoto e' un errore. Solo fuori dallo streaming
-    (``allow_text`` di :func:`build_orchestrator`)."""
+    """Risposta in testo invece che con ``final_result`` → ``OrchestratorOutput`` con status "ok".
+    Con ``retrieve_citations`` le fonti vengono dai soli marcatori ``[n]``; senza, il prompt non li
+    chiede e una risposta in testo non ha fonti, finche' non arriva la #2779. Un testo che e' il
+    JSON del formato si legge come risposta strutturata; un testo vuoto e' un errore. Solo fuori
+    dallo streaming (``allow_text`` di :func:`build_orchestrator`): dopo la #2784 vuol dire la
+    valutazione in tempo reale e la correzione del Verifier."""
     text = text.strip()
     if not text:
         raise ModelRetry("Empty answer: answer the question.")
