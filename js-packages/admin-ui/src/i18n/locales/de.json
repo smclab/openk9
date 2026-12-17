@@ -683,6 +683,7 @@
       "datasource": "Datenquelle",
       "reindexing": "Neuindizierung",
       "scheduling": "Zeitplanung",
+      "scheduling-modal-description": "Zeitpläne aktivieren oder deaktivieren. Die Cron-Ausdrücke bleiben unverändert.",
       "purging": "Bereinigung",
       "json": "JSON",
       "data-index": "Datenindex",

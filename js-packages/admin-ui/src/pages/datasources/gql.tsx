@@ -27,6 +27,9 @@ export const DataSourcesQuery = gql`
           scheduling
           reindexable
           reindexing
+          purgeable
+          purging
+          purgeMaxAge
           lastIngestionDate
           jsonConfig
           description
@@ -40,6 +43,34 @@ export const DataSourcesQuery = gql`
         __typename
       }
       __typename
+    }
+  }
+`;
+
+gql`
+  mutation UpdateDatasourceScheduling(
+    $id: ID!
+    $name: String!
+    $schedulable: Boolean
+    $reindexable: Boolean
+    $purgeable: Boolean
+  ) {
+    datasource(
+      id: $id
+      patch: true
+      datasourceDTO: { name: $name, schedulable: $schedulable, reindexable: $reindexable, purgeable: $purgeable }
+    ) {
+      entity {
+        id
+        name
+        schedulable
+        reindexable
+        purgeable
+      }
+      fieldValidators {
+        field
+        message
+      }
     }
   }
 `;

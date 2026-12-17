@@ -15,7 +15,7 @@
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
 import { useFormatDate } from "@components/common";
-import { ModalAddSingle, useToast } from "@components/Form";
+import { combineErrorMessages, ModalAddSingle, useToast } from "@components/Form";
 import { Table } from "@components/Table/Table";
 import { Box, Button, Container, Typography, useTheme } from "@mui/material";
 import React from "react";
@@ -26,7 +26,9 @@ import {
   useDataSourcesQuery,
   useDeleteDataSourceMutation,
   useUnboundBucketsByDatasourceQuery,
+  useUpdateDatasourceSchedulingMutation,
 } from "../../graphql-generated";
+import { SchedulingDatasource, SchedulingModal } from "./components/SchedulingModal";
 
 export function Datasources() {
   const { t } = useTranslation();
@@ -58,6 +60,33 @@ export function Datasources() {
       toast({
         title: t("common.delete-error"),
         content: t("pages.datasources.delete-error-content"),
+        displayType: "error",
+      });
+    },
+  });
+  const [schedulingTarget, setSchedulingTarget] = React.useState<SchedulingDatasource | null>(null);
+  const [updateScheduling, { loading: savingScheduling }] = useUpdateDatasourceSchedulingMutation({
+    refetchQueries: ["DataSources"],
+    onCompleted(data) {
+      if (data.datasource?.entity && !data.datasource.fieldValidators?.length) {
+        toast({
+          title: t("pages.datasources.updated-title"),
+          content: t("pages.datasources.updated-content"),
+          displayType: "success",
+        });
+        setSchedulingTarget(null);
+      } else {
+        toast({
+          title: t("pages.datasources.error-updating-datasource"),
+          content: combineErrorMessages(data.datasource?.fieldValidators) || t("common.generic-error"),
+          displayType: "error",
+        });
+      }
+    },
+    onError() {
+      toast({
+        title: t("pages.datasources.error-updating-datasource"),
+        content: t("common.generic-error"),
         displayType: "error",
       });
     },
@@ -119,6 +148,14 @@ export function Datasources() {
                 action: (datasources) => {
                   datasources?.id &&
                     navigate(`/data-source/${datasources?.id}/mode/edit/landingTab/datasource`);
+                },
+              },
+              {
+                label: t("pages.datasources.scheduling"),
+                action: (datasource) => {
+                  if (datasource?.id && datasource.name) {
+                    setSchedulingTarget({ ...datasource, id: datasource.id, name: datasource.name });
+                  }
                 },
               },
             ]}
@@ -202,6 +239,17 @@ export function Datasources() {
           callbackClose={() => {
             setIsAdd({ id: null, isVisible: false });
           }}
+        />
+      )}
+      {schedulingTarget && (
+        <SchedulingModal
+          key={schedulingTarget.id}
+          datasource={schedulingTarget}
+          saving={savingScheduling}
+          onSave={(changes) => {
+            updateScheduling({ variables: { id: schedulingTarget.id, name: schedulingTarget.name, ...changes } });
+          }}
+          onClose={() => setSchedulingTarget(null)}
         />
       )}
     </React.Fragment>

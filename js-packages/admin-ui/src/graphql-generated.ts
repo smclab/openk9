@@ -2062,7 +2062,18 @@ export type DataSourcesQueryVariables = Exact<{
 }>;
 
 
-export type DataSourcesQuery = { datasources: { __typename: 'DefaultConnection_Datasource', edges: Array<{ __typename: 'DefaultEdge_Datasource', node: { __typename: 'Datasource', id: string | null, name: string | null, schedulable: boolean | null, scheduling: string | null, reindexable: boolean | null, reindexing: string | null, lastIngestionDate: any, jsonConfig: string | null, description: string | null } | null } | null> | null, pageInfo: { __typename: 'DefaultPageInfo', hasNextPage: boolean, endCursor: string | null } | null } | null };
+export type DataSourcesQuery = { datasources: { __typename: 'DefaultConnection_Datasource', edges: Array<{ __typename: 'DefaultEdge_Datasource', node: { __typename: 'Datasource', id: string | null, name: string | null, schedulable: boolean | null, scheduling: string | null, reindexable: boolean | null, reindexing: string | null, purgeable: boolean | null, purging: string | null, purgeMaxAge: string | null, lastIngestionDate: any, jsonConfig: string | null, description: string | null } | null } | null> | null, pageInfo: { __typename: 'DefaultPageInfo', hasNextPage: boolean, endCursor: string | null } | null } | null };
+
+export type UpdateDatasourceSchedulingMutationVariables = Exact<{
+  id: string | number;
+  name: string;
+  schedulable?: boolean | null | undefined;
+  reindexable?: boolean | null | undefined;
+  purgeable?: boolean | null | undefined;
+}>;
+
+
+export type UpdateDatasourceSchedulingMutation = { datasource: { entity: { id: string | null, name: string | null, schedulable: boolean | null, reindexable: boolean | null, purgeable: boolean | null } | null, fieldValidators: Array<{ field: string | null, message: string | null } | null> | null } | null };
 
 export type DeleteDataSourceMutationVariables = Exact<{
   id: string | number;
@@ -11782,6 +11793,9 @@ export const DataSourcesDocument = gql`
         scheduling
         reindexable
         reindexing
+        purgeable
+        purging
+        purgeMaxAge
         lastIngestionDate
         jsonConfig
         description
@@ -11837,6 +11851,57 @@ export type DataSourcesQueryHookResult = ReturnType<typeof useDataSourcesQuery>;
 export type DataSourcesLazyQueryHookResult = ReturnType<typeof useDataSourcesLazyQuery>;
 export type DataSourcesSuspenseQueryHookResult = ReturnType<typeof useDataSourcesSuspenseQuery>;
 export type DataSourcesQueryResult = Apollo.QueryResult<DataSourcesQuery, DataSourcesQueryVariables>;
+export const UpdateDatasourceSchedulingDocument = gql`
+    mutation UpdateDatasourceScheduling($id: ID!, $name: String!, $schedulable: Boolean, $reindexable: Boolean, $purgeable: Boolean) {
+  datasource(
+    id: $id
+    patch: true
+    datasourceDTO: {name: $name, schedulable: $schedulable, reindexable: $reindexable, purgeable: $purgeable}
+  ) {
+    entity {
+      id
+      name
+      schedulable
+      reindexable
+      purgeable
+    }
+    fieldValidators {
+      field
+      message
+    }
+  }
+}
+    `;
+export type UpdateDatasourceSchedulingMutationFn = Apollo.MutationFunction<UpdateDatasourceSchedulingMutation, UpdateDatasourceSchedulingMutationVariables>;
+
+/**
+ * __useUpdateDatasourceSchedulingMutation__
+ *
+ * To run a mutation, you first call `useUpdateDatasourceSchedulingMutation` within a React component and pass it any options that fit your needs.
+ * When your component renders, `useUpdateDatasourceSchedulingMutation` returns a tuple that includes:
+ * - A mutate function that you can call at any time to execute the mutation
+ * - An object with fields that represent the current status of the mutation's execution
+ *
+ * @param baseOptions options that will be passed into the mutation, supported options are listed on: https://www.apollographql.com/docs/react/api/react-hooks/#options-2;
+ *
+ * @example
+ * const [updateDatasourceSchedulingMutation, { data, loading, error }] = useUpdateDatasourceSchedulingMutation({
+ *   variables: {
+ *      id: // value for 'id'
+ *      name: // value for 'name'
+ *      schedulable: // value for 'schedulable'
+ *      reindexable: // value for 'reindexable'
+ *      purgeable: // value for 'purgeable'
+ *   },
+ * });
+ */
+export function useUpdateDatasourceSchedulingMutation(baseOptions?: Apollo.MutationHookOptions<UpdateDatasourceSchedulingMutation, UpdateDatasourceSchedulingMutationVariables>) {
+        const options = {...defaultOptions, ...baseOptions}
+        return Apollo.useMutation<UpdateDatasourceSchedulingMutation, UpdateDatasourceSchedulingMutationVariables>(UpdateDatasourceSchedulingDocument, options);
+      }
+export type UpdateDatasourceSchedulingMutationHookResult = ReturnType<typeof useUpdateDatasourceSchedulingMutation>;
+export type UpdateDatasourceSchedulingMutationResult = Apollo.MutationResult<UpdateDatasourceSchedulingMutation>;
+export type UpdateDatasourceSchedulingMutationOptions = Apollo.BaseMutationOptions<UpdateDatasourceSchedulingMutation, UpdateDatasourceSchedulingMutationVariables>;
 export const DeleteDataSourceDocument = gql`
     mutation DeleteDataSource($id: ID!, $datasourceName: String!) {
   deleteDatasource(datasourceId: $id, datasourceName: $datasourceName) {

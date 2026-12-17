@@ -683,6 +683,7 @@
       "datasource": "Fuente de datos",
       "reindexing": "Reindexación",
       "scheduling": "Programación",
+      "scheduling-modal-description": "Activa o desactiva las programaciones. Las expresiones cron no cambian.",
       "purging": "Purga",
       "json": "Json",
       "data-index": "Índice de datos",

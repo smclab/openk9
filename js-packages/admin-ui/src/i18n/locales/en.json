@@ -683,6 +683,7 @@
       "datasource": "Datasource",
       "reindexing": "Reindexing",
       "scheduling": "Scheduling",
+      "scheduling-modal-description": "Turn the schedules on or off. The cron expressions stay as they are.",
       "purging": "Purging",
       "json": "Json",
       "data-index": "Data Index",
