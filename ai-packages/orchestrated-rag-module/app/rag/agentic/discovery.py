@@ -218,12 +218,15 @@ def _build_discovery_agent(model, store: _CandidateStore, deps: AgenticDeps) -> 
         filter_domains = resolve_filter_domains(ctx.deps, domains)
 
         # una ricerca identica (stesso testo, a meno di maiuscole e spazi, e stessi filtri) gia'
-        # fatta nel turno darebbe gli stessi risultati: non si riesegue e non consuma il tetto
+        # fatta nel turno darebbe gli stessi risultati: non si riesegue e non consuma il tetto.
+        # Dopo una consegna invece i chunk consegnati sono esclusi e la stessa ricerca trova
+        # testo nuovo: per questo la chiave conta anche i chunk consegnati
         search_key = (
             " ".join(request.question.casefold().split()),
             tuple(sorted(filter_domains or [])),
             repr(ctx.deps.datasource_ids),
             repr(ctx.deps.filter_tokens),
+            len(ctx.deps.delivered_chunks),
         )
         if search_key in ctx.deps.searches_done:
             logger.debug(f"[discovery] tool=retriever ricerca gia' fatta q={request.question!r}")
