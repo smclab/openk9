@@ -57,7 +57,7 @@ async def relay_until(queue, producer):
 
     The ``discover`` and ``retriever`` tools run inside ``agent.run``, several
     frames below this generator: they cannot yield an event, so they queue it.
-    The whole work stays in the ``producer`` task, because ``agent.run_stream``
+    The whole work stays in the ``producer`` task, because ``agent.iter``
     opens an anyio cancel scope that must be closed in the task that opened it.
 
     If the generator is closed early (the client went away) the producer is

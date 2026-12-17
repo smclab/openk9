@@ -69,11 +69,15 @@ def _text_model(*texts):
 
 
 def _streamed_text_model(*pieces):
+    """A model that streams a text answer in ``pieces``; ``calls`` counts its requests."""
+    calls = []
+
     async def stream_function(messages, info: AgentInfo):
+        calls.append(info)
         for piece in pieces:
             yield piece
 
-    return FunctionModel(stream_function=stream_function)
+    return FunctionModel(stream_function=stream_function), calls
 
 
 def _run(deps, model):
@@ -107,6 +111,32 @@ def test_a_text_answer_is_the_answer():
     assert len(calls) == 1  # no retry: the answer is generated once
 
 
+def test_a_streamed_text_answer_is_the_answer():
+    """Every turn streams after #2784: the text is the answer there too, sent once it is whole."""
+    model, calls = _streamed_text_model("Hai 26 giorni ", "di ferie [1].")
+
+    deltas, output, refs = _stream(_deps({"retrieve_citations": True}), model)
+
+    assert "".join(deltas) == ANSWER
+    assert (output.status, output.message) == ("ok", ANSWER)
+    assert [(r.document_id, r.ordinal) for r in refs] == [("ferie", 1)]
+    assert len(calls) == 1  # no retry: the answer is generated once
+
+
+def test_a_structured_answer_still_reaches_the_user_while_it_is_written():
+    head, tail = _ANSWER_ARGS[:40], _ANSWER_ARGS[40:]
+
+    async def stream_function(messages, info: AgentInfo):
+        name = info.output_tools[0].name
+        yield {0: DeltaToolCall(name=name, json_args=head)}
+        yield {0: DeltaToolCall(json_args=tail)}
+
+    deltas, output, _ = _stream(_deps(), FunctionModel(stream_function=stream_function))
+
+    assert len(deltas) > 1
+    assert "".join(deltas) == output.message == ANSWER
+
+
 def test_without_quotes_a_text_answer_has_no_sources():
     """Senza ``retrieve_citations`` il prompt non chiede i marcatori e ``cited_refs`` non li
     legge: una risposta in testo non ha ``used_document_ids``, quindi nessuna fonte (#2779)."""
@@ -122,8 +152,8 @@ PREAMBLE = "Cerco nei documenti le informazioni richieste."
 
 
 def test_in_streaming_a_preamble_before_a_tool_call_is_not_the_answer():
-    """Streaming closes the turn at the first text: if the text were an answer there, a preamble
-    written before a tool call would become the answer, and the search would start after it."""
+    """Only at the end of a response is a text known to be the answer: ``run_stream`` closes the
+    turn at the first text, and a preamble written before a tool call would become the answer."""
 
     async def stream_function(messages, info: AgentInfo):
         yield PREAMBLE
@@ -163,7 +193,9 @@ def test_a_text_that_is_the_json_of_the_format_is_a_structured_answer():
 
 
 def test_a_streamed_json_of_the_format_does_not_reach_the_user_as_json():
-    deltas, output, _ = _stream(_deps(), _streamed_text_model(FORMAT_JSON[:40], FORMAT_JSON[40:]))
+    model, _ = _streamed_text_model(FORMAT_JSON[:40], FORMAT_JSON[40:])
+
+    deltas, output, _ = _stream(_deps(), model)
 
     assert "".join(deltas) == "I documenti non lo dicono."
     assert output.status == "unanswerable"

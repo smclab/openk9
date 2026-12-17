@@ -37,6 +37,7 @@ from typing import Optional
 
 from pydantic import TypeAdapter, ValidationError
 from pydantic_ai import Agent, ModelRetry, RunContext, TextOutput
+from pydantic_ai.messages import FinalResultEvent
 from pydantic_ai.usage import RunUsage, UsageLimits
 from pydantic_core import to_json
 
@@ -308,14 +309,11 @@ def build_orchestrator(
     prompt_no_rag: Optional[str] = None,
     retrieve_citations: bool = False,
     tenant_prompt: Optional[str] = None,
-    allow_text: bool = True,
 ) -> Agent:
     """Crea l'Agent orchestratore con il tool di delega ``discover``. ``retries`` limita i
     tentativi di un output non valido, oltre a ``UsageLimits``.
 
-    Con ``allow_text`` una risposta in testo e' una risposta valida (:func:`_text_answer`). Lo
-    streaming lo spegne: ``run_stream`` chiude il turno al primo testo, quindi un preambolo scritto
-    prima di una chiamata a ``discover`` diventerebbe la risposta e la ricerca partirebbe dopo.
+    Anche una risposta in testo e' una risposta valida (:func:`_text_answer`).
 
     Con ``parallel_discovery`` registra anche ``discover_many``, che delega fino a
     ``max_parallel_subtasks`` sotto-domande in parallelo, e aggiunge al prompt le istruzioni di
@@ -334,9 +332,7 @@ def build_orchestrator(
         model,
         name="orchestrator",
         # anche il testo: Ollama non ha tool_choice, e il modello risponde spesso in testo
-        output_type=(
-            [structured, TextOutput(_text_answer)] if allow_text else structured
-        ),
+        output_type=[structured, TextOutput(_text_answer)],
         deps_type=AgenticDeps,
         # instructions e non system prompt: arrivano a ogni turno, anche con una cronologia che
         # non ha il prompt (un turno con la sola immagine, la cronologia mandata dal client)
@@ -429,9 +425,8 @@ def _text_answer(ctx: RunContext[AgenticDeps], text: str) -> OrchestratorOutput:
     """Risposta in testo invece che con ``final_result`` → ``OrchestratorOutput`` con status "ok".
     Con ``retrieve_citations`` le fonti vengono dai soli marcatori ``[n]``; senza, il prompt non li
     chiede e una risposta in testo non ha fonti, finche' non arriva la #2779. Un testo che e' il
-    JSON del formato si legge come risposta strutturata; un testo vuoto e' un errore. Solo fuori
-    dallo streaming (``allow_text`` di :func:`build_orchestrator`): dopo la #2784 vuol dire la
-    valutazione in tempo reale e la correzione del Verifier."""
+    JSON del formato si legge come risposta strutturata; un testo vuoto e' un errore. In streaming
+    il testo arriva all'utente a risposta finita (:func:`_answer_pieces`)."""
     text = text.strip()
     if not text:
         raise ModelRetry("Empty answer: answer the question.")
@@ -552,43 +547,71 @@ class OrchestratorStream:
     """Handle ceduto da :func:`stream_orchestrator`.
 
     ``deltas()`` cede i frammenti *nuovi* del campo ``message`` man mano che il provider li manda
-    (partial validation di PydanticAI sul JSON incompleto della tool-call di output). A stream
-    esaurito ``output``, ``refs`` e ``result`` sono popolati, come li restituirebbe
-    :func:`run_orchestrator`.
+    (:func:`_answer_pieces`). A stream esaurito ``output``, ``refs`` e ``result`` sono popolati,
+    come li restituirebbe :func:`run_orchestrator`.
     """
 
-    def __init__(self, streamed_result, deps: AgenticDeps):
-        self._streamed = streamed_result
+    def __init__(self, run, first, pieces, deps: AgenticDeps):
+        self._run = run
+        self._first = first
+        self._pieces = pieces
         self._deps = deps
         self.output = None
         self.refs: list = []
-        self.result = streamed_result
+        self.result = None
 
     async def deltas(self):
-        """Frammenti incrementali di ``message``. Il diff è necessario perché la partial validation
-        cede l'oggetto *intero* ricostruito a ogni giro, non il pezzo nuovo.
-
-        ``debounce_by=None`` (nessun raggruppamento) è una scelta misurata, non il default della
-        libreria: col ritmo reale del provider (~4 char ogni 19 ms) un debounce a 20 ms dimezza le
-        validazioni parziali ma ritarda il primo testo di ~19 ms, per risparmiare ~10 ms di CPU
-        (~0,15 ms per validazione). Su una risposta lunga l'overhead totale resta di poche decine
-        di ms distribuiti su secondi: la latenza del primo token vale più del risparmio.
-        """
-        emitted = 0
-        async for partial in self._streamed.stream_output(debounce_by=None):
-            message = getattr(partial, "message", None) or ""
-            if len(message) > emitted:
-                yield message[emitted:]
-                emitted = len(message)
+        """Frammenti incrementali di ``message``."""
+        if self._first:
+            yield self._first
+        async for piece in self._pieces:
+            yield piece
 
     async def finalize(self):
         """Da chiamare a delta esauriti: risolve output finale e ``DocumentRef``."""
-        self.output = await self._streamed.get_output()
+        self.result = self._run.result
+        self.output = self.result.output
         self.refs = citations.cited_refs(self._deps, self.output)
         return self.output, self.refs, self.result
 
 
-def _orchestrator_for(deps: AgenticDeps, model=None, *, allow_text=True) -> Agent:
+async def _answer_pieces(run):
+    """I pezzi della risposta di ``run`` (un ``agent.iter``), mentre il modello la scrive.
+
+    Il ``message`` di ``final_result`` esce man mano (partial validation di PydanticAI sul JSON
+    incompleto della tool-call di output). Una risposta in testo esce intera, a turno finito:
+    solo alla fine di una risposta del modello si sa se il testo e' la risposta o un preambolo
+    prima di una chiamata a ``discover``, e ``agent.iter`` lo decide come ``run``, con le tool
+    call che hanno la precedenza sul testo. ``run_stream`` invece chiude il turno al primo testo.
+
+    ``debounce_by=None`` (nessun raggruppamento) è una scelta misurata, non il default della
+    libreria: col ritmo reale del provider (~4 char ogni 19 ms) un debounce a 20 ms dimezza le
+    validazioni parziali ma ritarda il primo testo di ~19 ms, per risparmiare ~10 ms di CPU
+    (~0,15 ms per validazione). Su una risposta lunga l'overhead totale resta di poche decine di
+    ms distribuiti su secondi: la latenza del primo token vale più del risparmio.
+    """
+    streamed = False
+    async for node in run:
+        if not Agent.is_model_request_node(node):
+            continue
+        async with node.stream(run.ctx) as response:
+            async for event in response:
+                if isinstance(event, FinalResultEvent) and event.tool_name:
+                    # il diff serve perché la partial validation cede l'oggetto *intero*
+                    # ricostruito a ogni giro, non il pezzo nuovo
+                    emitted = 0
+                    async for partial in response.stream_output(debounce_by=None):
+                        message = getattr(partial, "message", None) or ""
+                        if len(message) > emitted:
+                            yield message[emitted:]
+                            emitted = len(message)
+                    streamed = True
+                    break
+    if not streamed:
+        yield run.result.output.message
+
+
+def _orchestrator_for(deps: AgenticDeps, model=None) -> Agent:
     """L'orchestratore configurato dalla RAGConfiguration e dalla configurazione LLM del tenant."""
     cfg = deps.rag_configuration
     return build_orchestrator(
@@ -600,7 +623,6 @@ def _orchestrator_for(deps: AgenticDeps, model=None, *, allow_text=True) -> Agen
         prompt_no_rag=cfg.get("prompt_no_rag"),
         retrieve_citations=bool(deps.llm_configuration.get("retrieve_citations")),
         tenant_prompt=cfg.get("orchestrator_prompt"),
-        allow_text=allow_text,
     )
 
 
@@ -633,23 +655,28 @@ async def stream_orchestrator(
 
     Il Verifier, se attivo, giudica la risposta dopo lo streaming: :func:`verify_after_answer`.
 
-    Senza la risposta in testo (``allow_text=False``): ``run_stream`` chiude il turno al primo
-    testo, e un preambolo prima di una chiamata a ``discover`` diventerebbe la risposta.
+    L'handle esce quando c'e' il primo pezzo della risposta, cioe' a giro dei tool finito: come
+    con ``run_stream``, le fasi del turno arrivano prima della risposta.
     """
     deps.question = question
     deps.message_history = list(message_history or [])
     _count_prompt_tokens(deps, question, message_history)
     spent = RunUsage()
     try:
-        async with _orchestrator_for(deps, model, allow_text=False).run_stream(
+        async with _orchestrator_for(deps, model).iter(
             question,
             deps=deps,
             message_history=message_history,
             usage=spent,
             usage_limits=build_usage_limits(deps.rag_configuration),
             conversation_id=deps.chat_id,
-        ) as streamed:
-            yield OrchestratorStream(streamed, deps)
+        ) as run:
+            pieces = _answer_pieces(run)
+            try:
+                first = await anext(pieces, None)
+                yield OrchestratorStream(run, first, pieces, deps)
+            finally:
+                await pieces.aclose()
     finally:
         # also when the answer is cancelled before finalize or the run fails
         deps.usage.incr(spent)

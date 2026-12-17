@@ -462,7 +462,7 @@ async def run_turn(
             yield event
         return
 
-    # ``run_stream`` runs the whole tool round inside ``__aenter__``: entering it
+    # ``stream_orchestrator`` runs the whole tool round inside ``__aenter__``: entering it
     # here would block this generator until the search is over, and the phases
     # would come out all together, after the fact. The whole stream, context
     # manager included, runs in a task, and this generator relays the queue.
