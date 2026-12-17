@@ -255,7 +255,7 @@ CLIENT_HISTORY = [
 ]
 
 
-def _turn(monkeypatch, *, search_text, media, history=None):
+def _turn(monkeypatch, *, search_text, media, history=None, title=False):
     calls = []
 
     async def fake_guardrail(**_):
@@ -303,6 +303,7 @@ def _turn(monkeypatch, *, search_text, media, history=None):
                 chat_id="c1",
                 user_id="u1",
                 chat_sequence_number=2 if history else 1,
+                enable_conversation_title=title,
             )
         ]
 
@@ -333,6 +334,21 @@ def test_an_image_alone_is_answered_from_the_text_of_what_was_found(monkeypatch)
         "Foto 2",
     ]
     store.save_turn.assert_called_once()
+
+
+def test_an_image_alone_is_titled_from_its_answer(monkeypatch):
+    """There is no question to name the chat from: the title comes from the answer that
+    describes the image, once it is written."""
+    events, _, prompts, _, store = _turn(monkeypatch, search_text="", media=IMAGE, title=True)
+
+    (title_prompt,) = [p for instructions, p in prompts if "conversation title" in instructions]
+    assert "Le immagini mostrano due cantieri." in title_prompt
+    assert [e["chunk"] for e in events if e["type"] == "TITLE"] == [
+        "Le immagini mostrano due cantieri."
+    ]
+    assert store.save_turn.call_args.kwargs["conversation_title"] == (
+        "Le immagini mostrano due cantieri."
+    )
 
 
 def test_an_image_alone_after_a_written_question_gets_its_instruction(monkeypatch):

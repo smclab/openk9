@@ -95,8 +95,11 @@ CONTENT_POLICY_MARKERS = (
 )
 
 
-async def generate_title(model, question: str, usage=None, conversation_id=None) -> str:
-    """A short title for the first question of a chat."""
+async def generate_title(
+    model, question: str, usage=None, conversation_id=None, answer=None
+) -> str:
+    """A short title for the first question of a chat, or for its answer when the question
+    has no text."""
     from pydantic_ai import Agent
 
     agent = Agent(
@@ -104,11 +107,12 @@ async def generate_title(model, question: str, usage=None, conversation_id=None)
         name="title",
         output_type=str,
         system_prompt=(
-            "Generate a short conversation title (a few words, no quotes) for the question "
+            "Generate a short conversation title (a few words, no quotes) for the conversation "
             "the user provides. Reply with the title only."
         ),
     )
-    result = await agent.run(f"User: {question}", usage=usage, conversation_id=conversation_id)
+    prompt = f"User: {question}" + (f"\nAI: {answer}" if answer else "")
+    result = await agent.run(prompt, usage=usage, conversation_id=conversation_id)
     return (result.output or "").strip()
 
 
@@ -121,18 +125,22 @@ async def resolve_conversation_title(
     chat_id,
     question: str,
     usage=None,
+    answer=None,
 ):
     """
     Return ``(title, emit_title)`` for a turn.
 
     The first turn of a chat of a logged user gets a title generated from the
-    question, sent as the TITLE event. With the generation disabled, or failed,
+    question, and from ``answer`` when given, sent as the TITLE event. With the generation disabled, or failed,
     the title falls back to the question, or the chat list would show the chat
     without one.
     """
     if enabled and chat_sequence_number == 1 and user_id and chat_id:
         try:
-            return await generate_title(model, question, usage, conversation_id=chat_id), True
+            title = await generate_title(
+                model, question, usage, conversation_id=chat_id, answer=answer
+            )
+            return title, True
         except Exception as e:  # noqa: BLE001
             # a failed title costs the title, not the turn the user has already read
             context = log_context(user_id=user_id, chat_id=chat_id)
@@ -356,11 +364,8 @@ async def run_turn(
             yield json.dumps({"chunk": "", "type": "END"})
             return
 
-    # The title comes from the question alone, so it is written while the
-    # answer is: when the answer is complete it is usually ready. The task dies
-    # with the turn, whether it fails, is blocked or the client goes away.
-    title_task = asyncio.ensure_future(
-        resolve_conversation_title(
+    def conversation_title(answer=None):
+        return resolve_conversation_title(
             deps.orchestrator_model,
             enabled=enable_conversation_title,
             chat_sequence_number=chat_sequence_number,
@@ -368,8 +373,15 @@ async def run_turn(
             chat_id=chat_id,
             question=search_text,
             usage=deps.usage,
+            answer=answer,
         )
-    )
+
+    # The title comes from the question alone, so it is written while the
+    # answer is: when the answer is complete it is usually ready. The task dies
+    # with the turn, whether it fails, is blocked or the client goes away. An
+    # image alone has no question to name the chat from: its title waits for
+    # the answer that describes it.
+    title_task = None if media_only else asyncio.ensure_future(conversation_title())
     try:
         # The synchronous calls of the turn (OpenSearch, gRPC) run in a thread: on the event loop
         # they would stop every other request of the process until they return.
@@ -384,7 +396,10 @@ async def run_turn(
 
         async def finish_turn(output, refs, result, evaluation_fields=None, verification=None):
             """Title and save once the answer is complete: after the CHUNK events and the verdict."""
-            title, emit_title = await title_task
+            if title_task is None:
+                title, emit_title = await conversation_title(answer=output.message)
+            else:
+                title, emit_title = await title_task
             await asyncio.to_thread(
                 store.save_turn,
                 chat_id=chat_id,
@@ -508,7 +523,8 @@ async def run_turn(
         async for event in streaming.relay_until(events, asyncio.ensure_future(produce())):
             yield event
     finally:
-        title_task.cancel()
+        if title_task is not None:
+            title_task.cancel()
 
 
 def render_token_usage(usage, model_name) -> str:
