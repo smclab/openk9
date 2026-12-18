@@ -32,6 +32,7 @@ import { useDatasourceForm } from "./hooks/useDatasourceForm";
 import { useDatasourceMutations } from "./hooks/useDatasourceMutations";
 import { constructTabs, useRecoveryForm } from "./RecoveryData";
 import { FormSection, Header, TabsSection } from "./StructureDatasource";
+import { customSettingsToSend, searchEngineReason } from "./components/Sections/DataIndex/customSettings";
 
 export function SaveDatasource({ setExtraFab }: { setExtraFab: (fab: React.ReactNode | null) => void }) {
   const { t } = useTranslation();
@@ -238,12 +239,15 @@ export function SaveDatasource({ setExtraFab }: { setExtraFab: (fab: React.React
         },
       });
     } else {
+      // an empty object asks for no setting: the data index is created as before
+      const customSettings = customSettingsToSend(formValues.dataIndex?.settings);
       createDatasource({
         variables: {
           ...commonVariables,
           dataIndex: {
             ...(formValues.dataIndex?.description && { description: formValues.dataIndex.description }),
             name: formValues.dataIndex?.name || "",
+            ...(customSettings && { settings: customSettings }),
             ...(formValues.vectorIndex?.chunkHeaderFields?.length && {
               chunkHeaderFieldIds: formValues.vectorIndex.chunkHeaderFields.map((field) => field.id),
             }),
@@ -266,7 +270,7 @@ export function SaveDatasource({ setExtraFab }: { setExtraFab: (fab: React.React
           goToTab("datasource");
           toast({
             title: t("pages.datasources.error-creating-datasource"),
-            content: error.message || t("common.generic-error"),
+            content: searchEngineReason(error.message) || t("common.generic-error"),
             displayType: "error",
           });
         },
@@ -316,6 +320,7 @@ export function SaveDatasource({ setExtraFab }: { setExtraFab: (fab: React.React
           id: formValues.dataIndex?.id || "",
           name: formValues.dataIndex?.name || "",
           description: formValues.dataIndex?.description || "",
+          settings: formValues.dataIndex?.settings || "",
         },
         vectorIndex: {
           chunkType: formValues.vectorIndex?.chunkType || null,
@@ -452,6 +457,10 @@ export function SaveDatasource({ setExtraFab }: { setExtraFab: (fab: React.React
         cell: [
           { key: "dataIndex.name", label: t("common.name") },
           { key: "dataIndex.description", label: t("common.description") },
+          // an existing data index keeps its settings in the Data Index section, not here
+          ...(datasourceId === "new"
+            ? [{ key: "dataIndex.settings", label: t("pages.data-indices.custom-settings"), jsonView: true }]
+            : []),
           { key: "vectorIndex.chunkType", label: t("fields.chunk-type") },
           { key: "vectorIndex.chunkWindowSize", label: t("fields.chunk-window-size") },
           { key: "vectorIndex.embeddingJsonConfig", label: t("pages.datasources.embedding-json-config") },
@@ -463,6 +472,7 @@ export function SaveDatasource({ setExtraFab }: { setExtraFab: (fab: React.React
       },
     ],
     valueOverride: {
+      "dataIndex.settings": customSettingsToSend(formValues.dataIndex?.settings) ?? "",
       "vectorIndex.chunkHeaderFields": (formValues.vectorIndex?.chunkHeaderFields || [])
         .map((field, index) => `${index + 1}. ${field.name}`)
         .join(", "),

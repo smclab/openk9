@@ -709,7 +709,15 @@
         "chunk-type": "Type de chunk",
         "chunk-window-size": "Taille de la fenêtre de chunk",
         "embedding-json-config": "Configuration JSON de l'embedding",
-        "doc-type-field": "Champ du type de document"
+        "doc-type-field": "Champ du type de document",
+        "settings-and-mappings": "Settings et mappings",
+        "custom-settings-description": "Les paramètres à ajouter à ceux dérivés des types de document, qui ne peuvent pas être modifiés ici. Laissez {} pour n'en demander aucun.",
+        "derived-settings": "Settings dérivés des types de document",
+        "derived-settings-description": "Ce que dérivent les types de document sélectionnés. Affiché à titre de référence, il n'est pas envoyé : le template d'index est construit à partir de celui-ci.",
+        "derived-mappings": "Mappings dérivés des types de document",
+        "derived-mappings-description": "Le mapping dérivé des types de document sélectionnés. Il change avec les types de document, pas ici.",
+        "choose-doc-types": "Sélectionnez au moins un type de document pour voir ce qu'il dérive.",
+        "invalid-custom-settings": "Les custom settings doivent être un objet JSON valide, par exemple {\"index.number_of_replicas\": 0}."
       },
       "string-map": {
         "regex": "Regex",

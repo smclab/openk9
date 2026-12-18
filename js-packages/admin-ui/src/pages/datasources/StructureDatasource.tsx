@@ -23,6 +23,7 @@ import { ConfigureDatasource, MonitoringTab } from "./Function";
 import Reindex from "./Function/Reindex";
 import { ConfigureConnectors } from "./components/Sections/Connectors/ConfigureConnectors";
 import DataIndex from "./components/Sections/DataIndex/ConfigureDataIndex";
+import { EMPTY_CUSTOM_SETTINGS } from "./components/Sections/DataIndex/customSettings";
 import ConfigurePipeline from "./components/Sections/Pipeline/ConfigurePipeline";
 import ReindexArea from "./components/Sections/ReindexArea";
 import { HeaderType, tabsPropsConstructor } from "./datasourceType";
@@ -174,8 +175,15 @@ export const TabsSection = ({
             description: formValues.dataIndex?.description || "",
             knnIndex: formValues.vectorIndex?.knnIndex || false,
             docTypeId: formValues.vectorIndex?.docTypeIds || [],
+            settings: formValues.dataIndex?.settings ?? EMPTY_CUSTOM_SETTINGS,
           }}
-          setDataIndexForm={({ key, value }: { key: "name" | "description" | "knnIndex"; value: string | boolean }) => {
+          setDataIndexForm={({
+            key,
+            value,
+          }: {
+            key: "name" | "description" | "knnIndex" | "settings";
+            value: string | boolean;
+          }) => {
             setFormValues((prev: ConnectionData) => ({
               ...prev,
               dataIndex: {

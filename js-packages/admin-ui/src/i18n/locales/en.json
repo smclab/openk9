@@ -709,7 +709,15 @@
         "chunk-type": "Chunk Type",
         "chunk-window-size": "Chunk Window Size",
         "embedding-json-config": "Embedding JSON Config",
-        "doc-type-field": "Doc Type Field"
+        "doc-type-field": "Doc Type Field",
+        "settings-and-mappings": "Settings and mappings",
+        "custom-settings-description": "The settings asked for on top of the ones the document types derive, which cannot be set here. Leave {} to ask for none.",
+        "derived-settings": "Settings derived from the document types",
+        "derived-settings-description": "What the selected document types derive. It is shown for reference and is not sent: the index template is built from it.",
+        "derived-mappings": "Mappings derived from the document types",
+        "derived-mappings-description": "The mapping the selected document types derive. It changes with the document types, not here.",
+        "choose-doc-types": "Select at least one document type to see what it derives.",
+        "invalid-custom-settings": "The custom settings must be a valid JSON object, for example {\"index.number_of_replicas\": 0}."
       },
       "string-map": {
         "regex": "Regex",

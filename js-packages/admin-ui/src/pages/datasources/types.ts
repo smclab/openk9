@@ -59,6 +59,7 @@ export interface ConnectionData {
     id?: string | null;
     name?: string | null;
     description?: string | null;
+    settings?: string | null;
   } | null;
   bodyTag: string;
   optionDataindex: Array<{ id: string; name: string }>;

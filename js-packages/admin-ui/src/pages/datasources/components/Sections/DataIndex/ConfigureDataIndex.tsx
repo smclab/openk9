@@ -35,11 +35,13 @@ import {
   Typography,
 } from "@mui/material";
 import { useOptions } from "@pages/SuggestionCategories";
+import { useQuery } from "@tanstack/react-query";
 import { PluginDriverDocType } from "openapi-generated";
 import React, { useEffect, useState } from "react";
 import { useDocTypeOptions } from "../../../../../utils/RelationOneToOne";
 import { ChunkType } from "../../../../../graphql-generated";
 import { useTranslation } from "react-i18next";
+import { parseCustomSettings } from "./customSettings";
 
 interface DefaultDataIndex {
   id: string;
@@ -51,6 +53,7 @@ interface MicroForm {
   description: string;
   knnIndex: boolean;
   docTypeId: number[];
+  settings: string;
 }
 
 interface DataIndex {
@@ -66,7 +69,7 @@ interface ChangeDataIndexParams {
 }
 
 interface SetDataIndexFormParams {
-  key: "name" | "description";
+  key: "name" | "description" | "settings";
   value: string | boolean;
 }
 
@@ -124,6 +127,30 @@ export default function DataIndexFormsource({
   const [isLoading, setIsLoading] = useState(true);
   const [nameError, setNameError] = useState(false);
   const { docTypesQuery } = useOptions();
+  const [customSettingsError, setCustomSettingsError] = useState(false);
+  // sorted, so the same selection in another order reuses the same query
+  const selectedDocTypeIds = (dataIndixes ?? [])
+    .map((docType) => Number(docType.id))
+    .filter((docTypeId) => Number.isFinite(docTypeId))
+    .sort((a, b) => a - b);
+  const hasDocTypes = selectedDocTypeIds.length > 0;
+  const derivedSettingsQuery = useQuery({
+    queryKey: ["data-index-settings-from-doc-types", selectedDocTypeIds],
+    queryFn: () =>
+      restClient.dataIndexResource.postApiDatasourceV1DataIndexGetSettingsFromDocTypes({
+        docTypeIds: selectedDocTypeIds,
+      }),
+    enabled: hasDocTypes,
+  });
+  const derivedMappingsQuery = useQuery({
+    queryKey: ["data-index-mappings-from-doc-types", selectedDocTypeIds],
+    queryFn: () =>
+      restClient.dataIndexResource.postApiDatasourceV1DataIndexGetMappingsFromDocTypes({
+        docTypeIds: selectedDocTypeIds,
+      }),
+    enabled: hasDocTypes,
+  });
+  const customSettingsInvalid = parseCustomSettings(microForm.settings).kind === "invalid";
 
   React.useEffect(() => {
     const checkedIds = documentTypes
@@ -387,6 +414,49 @@ export default function DataIndexFormsource({
           </div>
         </FormControl>
       )}
+      {/* outside the FormControl above, which takes the width of its content: the editors would widen it past the page */}
+      {!isLoading && (
+        <Box sx={{ marginTop: 3, display: "flex", flexDirection: "column", gap: 2 }}>
+          <Typography variant="h6">{t("pages.datasources.data-index-section.settings-and-mappings")}</Typography>
+          <Box id="custom-settings-create-data-index">
+            <CodeInput
+              id="custom-settings-code-input"
+              readonly={isDisabled}
+              disabled={isDisabled}
+              label={t("pages.data-indices.custom-settings")}
+              value={microForm.settings}
+              onChange={(value) => {
+                setDataIndexForm({ key: "settings", value });
+                if (parseCustomSettings(value).kind !== "invalid") setCustomSettingsError(false);
+              }}
+              language="json"
+              validationMessages={
+                customSettingsError && customSettingsInvalid
+                  ? [t("pages.datasources.data-index-section.invalid-custom-settings")]
+                  : []
+              }
+              height="300px"
+              description={t("pages.datasources.data-index-section.custom-settings-description")}
+            />
+          </Box>
+          <DerivedJson
+            id="derived-settings-code-input"
+            label={t("pages.datasources.data-index-section.derived-settings")}
+            description={t("pages.datasources.data-index-section.derived-settings-description")}
+            hasDocTypes={hasDocTypes}
+            query={derivedSettingsQuery}
+            errorMessage={t("pages.data-indices.settings-fetch-error")}
+          />
+          <DerivedJson
+            id="derived-mappings-code-input"
+            label={t("pages.datasources.data-index-section.derived-mappings")}
+            description={t("pages.datasources.data-index-section.derived-mappings-description")}
+            hasDocTypes={hasDocTypes}
+            query={derivedMappingsQuery}
+            errorMessage={t("pages.data-indices.mappings-fetch-error")}
+          />
+        </Box>
+      )}
       <Box
         sx={{
           marginBlock: "10px",
@@ -416,6 +486,13 @@ export default function DataIndexFormsource({
                 document.getElementById("name-create-data-index")?.focus();
                 return;
               }
+              if (customSettingsInvalid) {
+                setCustomSettingsError(true);
+                document
+                  .getElementById("custom-settings-create-data-index")
+                  ?.scrollIntoView({ behavior: "smooth", block: "center" });
+                return;
+              }
               goToTab("recap");
             }
           }}
@@ -427,3 +504,53 @@ export default function DataIndexFormsource({
   );
 }
 
+/** A read-only preview of what the selected document types derive, as the Data Index section shows it. */
+function DerivedJson({
+  id,
+  label,
+  description,
+  hasDocTypes,
+  query,
+  errorMessage,
+}: {
+  id: string;
+  label: string;
+  description: string;
+  hasDocTypes: boolean;
+  query: { data: unknown; isError: boolean };
+  errorMessage: string;
+}) {
+  const { t } = useTranslation();
+
+  // data from an earlier answer stays on screen even if a later refetch fails
+  const hasData = hasDocTypes && query.data !== undefined;
+  const status = !hasDocTypes
+    ? t("pages.datasources.data-index-section.choose-doc-types")
+    : hasData
+      ? null
+      : query.isError
+        ? errorMessage
+        : t("common.loading");
+
+  return (
+    <Box>
+      <CodeInput
+        id={id}
+        readonly
+        disabled={false}
+        label={label}
+        value={hasData ? JSON.stringify(query.data, null, 2) : ""}
+        onChange={() => {}}
+        language="json"
+        validationMessages={[]}
+        height="300px"
+        description={description}
+      />
+      {status !== null && (
+        <Typography variant="body2" color={hasDocTypes && query.isError ? "error" : "text.secondary"} role="status">
+          {status}
+        </Typography>
+      )}
+    </Box>
+  );
+}
