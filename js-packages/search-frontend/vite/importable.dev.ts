@@ -42,6 +42,8 @@ export default defineConfig(() => {
           "lodash",
         ],
         output: {
+          // the CJS build require()s the CJS externals: honor __esModule, or styled-components loses its default export
+          interop: "auto",
           entryFileNames: "index.[format].js",
           globals: {
             react: "React",
