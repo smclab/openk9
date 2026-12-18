@@ -21,7 +21,8 @@ llm_response`` di agentic-rag-module.
 
 - delega = tool ``discover`` che fa ``await run_discovery(..., usage=ctx.usage)`` (agent
   delegation, conteggio cumulativo delle richieste);
-- tetto alle richieste del turno = ``UsageLimits`` da ``max_iterations`` (RAGConfiguration);
+- tetto alle richieste di ogni run = ``UsageLimits`` dai tetti del codice, vedi
+  :func:`build_usage_limits`;
 - tetto alle deleghe del turno = :data:`MAX_DISCOVERIES_PER_TURN`;
 - ``parallel_discovery``: il modello puo' chiedere piu' ``discover`` nella stessa risposta, che
   girano insieme, al massimo ``max_parallel_subtasks`` alla volta; senza, uno alla volta;
@@ -39,6 +40,7 @@ from typing import Optional
 
 from pydantic import TypeAdapter, ValidationError
 from pydantic_ai import Agent, ModelRetry, RunContext, TextOutput
+from pydantic_ai.exceptions import UsageLimitExceeded
 from pydantic_ai.messages import FinalResultEvent, ModelRequest, ToolReturnPart
 from pydantic_ai.usage import RunUsage, UsageLimits
 from pydantic_core import to_json
@@ -132,8 +134,8 @@ Set `status` to "ok" — there are no documents to cite."""
 #: riportato al limite (ogni Discovery costa le sue ricerche piu' una selezione).
 MAX_PARALLEL_SUBTASKS_LIMIT = 4
 
-#: Sotto-domande delegate al Discovery per turno, cioe' chiamate di ``discover``: senza
-#: ``max_iterations`` non c'e' ``UsageLimits``, e ogni Discovery costa fino a
+#: Sotto-domande delegate al Discovery per turno, cioe' chiamate di ``discover``: sono la base del
+#: tetto di richieste (:func:`build_usage_limits`), e ogni Discovery costa fino a
 #: ``discovery.MAX_RETRIEVER_CALLS`` ricerche piu' una selezione. Sei coprono un fan-out pieno
 #: (:data:`MAX_PARALLEL_SUBTASKS_LIMIT`) piu' due deleghe di riparazione.
 MAX_DISCOVERIES_PER_TURN = 6
@@ -184,28 +186,28 @@ def resolve_max_parallel_subtasks(rag_configuration: dict) -> int:
     return resolved
 
 
-def build_usage_limits(rag_configuration: dict) -> Optional[UsageLimits]:
-    """``max_iterations`` (jsonConfig) -> ``UsageLimits``, un tetto alle richieste LLM del turno.
-
-    Il tetto deve coprire, per ogni tentativo (1 + retry di self-correction), la delega al
-    Discovery (ricerche e selezione, che condividono ``ctx.usage`` con l'orchestratore), le due
-    richieste dell'orchestratore (delegare e comporre) e, se attivo, il Verifier. Ogni tentativo
-    puo' delegare di nuovo: la riparazione dopo un rifiuto del Verifier cerca le affermazioni non
-    supportate. Troppo stretto farebbe scattare ``UsageLimitExceeded`` gia' sul percorso felice;
-    resta comunque un tetto anti-runaway. Con ``parallel_discovery`` un solo giro puo' delegare
-    fino a ``max_parallel_subtasks`` Discovery, quindi il tetto cresce con il fan-out.
-    """
+def orchestrator_retries(rag_configuration: dict) -> int:
+    """Riprove dell'orchestratore su una risposta non valida: ``max_iterations``, 1 senza."""
     max_iterations = rag_configuration.get("max_iterations")
-    if not max_iterations:
-        return None
-    attempts = int(max_iterations) + 1  # tentativo iniziale + retry
-    per_discovery = discovery.MAX_RETRIEVER_CALLS + 1  # ricerche + 1 selezione id
-    if rag_configuration.get("parallel_discovery"):
-        per_discovery *= resolve_max_parallel_subtasks(rag_configuration)
-    per_orchestrator = 2  # 1 richiesta per delegare + 1 per comporre
-    per_verifier = 1 if verifier_enabled(rag_configuration) else 0
-    request_limit = attempts * (per_discovery + per_orchestrator + per_verifier) + 2  # + margine
-    return UsageLimits(request_limit=request_limit)
+    return int(max_iterations) if max_iterations else 1
+
+
+def build_usage_limits(rag_configuration: dict) -> UsageLimits:
+    """Tetto alle richieste LLM di una run dell'orchestratore (la risposta o la sua correzione),
+    calcolato dai tetti che il codice impone gia':
+
+    - deleghe: al massimo :data:`MAX_DISCOVERIES_PER_TURN`, anche in parallelo, ognuna con fino a
+      ``discovery.MAX_RETRIEVER_CALLS`` ricerche piu' una selezione (condividono ``ctx.usage``
+      con l'orchestratore), e un giro dell'orchestratore per delega;
+    - la risposta finale, con le sue riprove (:func:`orchestrator_retries`).
+
+    Il Verifier gira fuori dalla run e non conta. Il limite si passa sempre, anche senza
+    ``max_iterations``: senza, PydanticAI ne applica uno suo (50 richieste) che non dipende da
+    questi tetti.
+    """
+    per_delegation = discovery.MAX_RETRIEVER_CALLS + 1 + 1  # ricerche + selezione + giro
+    answers = orchestrator_retries(rag_configuration) + 1
+    return UsageLimits(request_limit=MAX_DISCOVERIES_PER_TURN * per_delegation + answers)
 
 
 def _serialize_discovery(outcome, deps: AgenticDeps) -> str:
@@ -458,8 +460,9 @@ async def verify_after_answer(
     Ritorna ``(output, result, esito, sostituita)``: la risposta che resta all'utente, la run che
     l'ha scritta, l'esito (``outcome`` e ``reason``, #2785) per l'evento VERIFICATION e per il
     turno salvato, e se la risposta e' la correzione. Una correzione bloccata dal guardrail lascia
-    la prima risposta, bocciata con il suo motivo. Un Verifier guasto lascia la risposta che ha
-    davanti, non verificata: l'utente la sta gia' leggendo.
+    la prima risposta, bocciata con il suo motivo; cosi' anche una correzione che supera il tetto
+    di richieste. Un Verifier guasto lascia la risposta che ha davanti, non verificata: l'utente
+    la sta gia' leggendo.
     """
     verdict = await _verdict_or_error(output, deps)
     if verdict is None:
@@ -467,7 +470,14 @@ async def verify_after_answer(
     if not isinstance(verdict, VerificationFailed):
         return output, result, {"outcome": VERIFIED, "reason": None}, False
     rejected = {"outcome": REJECTED, "reason": verdict.reason}
-    corrected = await correct_answer(verdict=verdict, result=result, deps=deps)
+    try:
+        corrected = await correct_answer(verdict=verdict, result=result, deps=deps)
+    except UsageLimitExceeded:
+        logger.warning(
+            "[orchestrator] verifier: tetto di richieste superato nella correzione, "
+            "resta la risposta bocciata"
+        )
+        return output, result, rejected, False
     if not await passes_guardrail(corrected.output.message):
         logger.warning("[orchestrator] verifier: correzione bloccata dal guardrail d'uscita")
         return output, result, rejected, False
@@ -607,7 +617,7 @@ def _orchestrator_for(deps: AgenticDeps, model=None) -> Agent:
     cfg = deps.rag_configuration
     return build_orchestrator(
         model or deps.orchestrator_model,
-        retries=int(cfg.get("max_iterations")) if cfg.get("max_iterations") else 1,
+        retries=orchestrator_retries(cfg),
         parallel_discovery=bool(cfg.get("parallel_discovery")),
         max_parallel_subtasks=resolve_max_parallel_subtasks(cfg),
         bypass_rag=bool(cfg.get("bypass_rag")),

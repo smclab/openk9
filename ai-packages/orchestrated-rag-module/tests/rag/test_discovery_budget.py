@@ -17,9 +17,8 @@
 
 """Le deleghe al Discovery hanno un tetto per turno.
 
-Senza ``max_iterations`` nel jsonConfig non c'e' ``UsageLimits``: l'orchestratore poteva chiamare
-``discover`` senza limite, e ogni Discovery costa fino a ``MAX_RETRIEVER_CALLS`` ricerche piu' una
-selezione.
+Senza tetto l'orchestratore potrebbe chiamare ``discover`` finche' regge il tetto di richieste, e
+ogni Discovery costa fino a ``MAX_RETRIEVER_CALLS`` ricerche piu' una selezione.
 """
 
 import asyncio

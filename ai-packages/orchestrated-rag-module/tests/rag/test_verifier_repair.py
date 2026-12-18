@@ -160,13 +160,14 @@ def test_the_correction_prompt_carries_the_repair_instructions():
 # Budget di richieste                                                          #
 # --------------------------------------------------------------------------- #
 def test_usage_budget_covers_a_repair_with_a_new_discover():
-    """Ogni tentativo puo' delegare di nuovo: 2 richieste dell'orchestratore (delega +
-    composizione), fino a MAX_RETRIEVER_CALLS + 1 del Discovery (ricerche + selezione), 1 del
-    Verifier."""
+    """La correzione e' una run a se', con il suo tetto: tutte le deleghe, ognuna fino a
+    MAX_RETRIEVER_CALLS + 1 richieste del Discovery (ricerche + selezione) e un giro
+    dell'orchestratore, poi la risposta con la sua riprova. Il Verifier e' fuori dalla run."""
     limits = orchestrator.build_usage_limits({"max_iterations": 1, "enable_verifier": True})
 
     per_discovery = discovery.MAX_RETRIEVER_CALLS + 1
-    assert limits.request_limit == 2 * (2 + per_discovery + 1) + 2
+    delegations = orchestrator.MAX_DISCOVERIES_PER_TURN
+    assert limits.request_limit == delegations * (per_discovery + 1) + 2
 
 
 def test_the_verifier_runs_only_when_enabled_and_with_retrieval():

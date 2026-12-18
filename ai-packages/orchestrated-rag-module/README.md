@@ -108,7 +108,7 @@ Fields of this module:
 
 | Field                   | Default | Effect |
 |-------------------------|---------|--------|
-| `max_iterations`        | none    | The request limit of each run of the orchestrator (the answer, and the correction after a rejection of the Verifier); without it there is no request limit, only the six delegations per turn |
+| `max_iterations`        | none    | Retries of the orchestrator on an invalid answer (1 without it). The request limit of each run of the orchestrator (the answer, and the correction after a rejection of the Verifier) always applies and comes from the caps of the code: six delegations, each with its searches, its selection and the round of the orchestrator that asks for it, plus the final answer and its retries (32 with up to one retry). Over the limit the answer fails; the correction leaves the first answer, rejected |
 | `enable_verifier`       | `false` | The Verifier checks every sentence of the streamed answer against the source it cites, and in a second model request, in parallel, the lists for missing items and the statements that the documents do not cover something; the orchestrator corrects a rejected answer once (`REPLACE` and `VERIFICATION` events); off with `bypass_rag`, since there are no documents to check against |
 | `verify_unanswerable`   | `false` | With the Verifier on, it also judges a "not found" answer when the turn delivered documents, and sends it back when they answer the question; the two requests of the Verifier more for those turns |
 | `parallel_discovery`    | `false` | The orchestrator is told to delegate independent sub-questions together, with several `discover` calls in the same response, which run in parallel; without it they run one at a time |

@@ -17,19 +17,16 @@
 
 """Tetto di ``max_parallel_subtasks`` (jsonConfig): al massimo 4 Discovery in parallelo.
 
-Il valore governa sia i ``discover`` contemporanei sia il budget di richieste
-(``build_usage_limits``): i due devono leggere lo **stesso** valore normalizzato, altrimenti il cap
-anti-runaway verrebbe dimensionato su un fan-out che non avviene.
+Il valore governa i ``discover`` contemporanei; il tetto di richieste non ne dipende, perche'
+conta le deleghe, in parallelo o no.
 """
 
 import logging
 
 import pytest
 
-from app.rag.agentic.discovery import MAX_RETRIEVER_CALLS
 from app.rag.agentic.orchestrator import (
     MAX_PARALLEL_SUBTASKS_LIMIT,
-    build_usage_limits,
     resolve_max_parallel_subtasks,
 )
 
@@ -75,15 +72,3 @@ def test_an_absent_value_takes_the_default_silently(caplog):
 
     assert resolved == 3
     assert caplog.records == []
-
-
-def test_usage_budget_uses_the_clamped_value():
-    """Con fan-out attivo il budget e' ``(max_iterations+1) * (per_discovery*k + 2) + 2``: con k
-    oltre il tetto deve risultare uguale a quello con k = 4."""
-    base = {"max_iterations": 1, "parallel_discovery": True}
-
-    over = build_usage_limits({**base, "max_parallel_subtasks": 10})
-    at_limit = build_usage_limits({**base, "max_parallel_subtasks": 4})
-
-    per_discovery = MAX_RETRIEVER_CALLS + 1
-    assert over.request_limit == at_limit.request_limit == 2 * (per_discovery * 4 + 2) + 2
