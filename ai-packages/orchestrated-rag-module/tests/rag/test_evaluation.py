@@ -303,6 +303,56 @@ def test_a_client_that_leaves_while_the_judges_run_does_not_lose_the_turn(monkey
     assert store.save_turn.call_args.kwargs["evaluation_fields"] == {"response_evaluation": "CLEAR"}
 
 
+def test_a_client_that_leaves_before_the_title_is_ready_does_not_lose_the_turn(monkeypatch):
+    """The title is written while the answer is: a client that leaves while the judges run must
+    not cancel the title the save is waiting for."""
+
+    async def fake_run_orchestrator(**_):
+        return OUTPUT, [], MagicMock(all_messages=lambda: [])
+
+    judges_started = asyncio.Event()
+
+    async def slow_evaluations(**_):
+        judges_started.set()
+        return {"response_evaluation": "CLEAR"}
+
+    async def slow_title(*_, **__):
+        await judges_started.wait()
+        await asyncio.sleep(0.05)
+        return "Il RUP", True
+
+    monkeypatch.setattr(orchestrator, "run_orchestrator", fake_run_orchestrator)
+    monkeypatch.setattr(evaluation, "run_evaluations", slow_evaluations)
+    monkeypatch.setattr(entrypoint, "resolve_conversation_title", slow_title)
+    store = MagicMock()
+
+    async def collect():
+        async for _ in entrypoint.run_turn(
+            rag_type="CHAT_RAG",
+            search_text="Chi e' il RUP?",
+            deps=_deps(enable_real_time_evaluation=True),
+            store=store,
+            chat_id="c1",
+            user_id="u1",
+            enable_conversation_title=True,
+        ):
+            pass
+
+    async def client_leaves():
+        reader = asyncio.ensure_future(collect())
+        await judges_started.wait()
+        reader.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await reader
+        await asyncio.sleep(0.1)
+
+    asyncio.run(client_leaves())
+
+    saved = store.save_turn.call_args.kwargs
+    assert saved["conversation_title"] == "Il RUP"
+    assert saved["evaluation_fields"] == {"response_evaluation": "CLEAR"}
+
+
 def test_with_the_verifier_too_the_judges_come_after_its_verdict(monkeypatch):
     events, calls, _ = _turn(monkeypatch, real_time=True, with_verifier=True)
 

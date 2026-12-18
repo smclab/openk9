@@ -382,10 +382,12 @@ async def run_turn(
 
     # The title comes from the question alone, so it is written while the
     # answer is: when the answer is complete it is usually ready. The task dies
-    # with the turn, whether it fails, is blocked or the client goes away. An
+    # with the turn, whether it fails, is blocked or the client goes away, unless
+    # the judges and the save still wait for it after the client left. An
     # image alone has no question to name the chat from: its title waits for
     # the answer that describes it.
     title_task = None if media_only else asyncio.ensure_future(conversation_title())
+    judged_save = None
     try:
         # The synchronous calls of the turn (OpenSearch, gRPC) run in a thread: on the event loop
         # they would stop every other request of the process until they return.
@@ -481,11 +483,12 @@ async def run_turn(
 
             async def post_stream():
                 # the user already has the answer while the judges run: a client that
-                # leaves now cancels the stream, not the judges and the save
-                task = asyncio.ensure_future(judge_and_finish())
-                _background_tasks.add(task)
-                task.add_done_callback(_background_tasks.discard)
-                return await asyncio.shield(task)
+                # leaves now cancels the stream, not the judges, the title and the save
+                nonlocal judged_save
+                judged_save = asyncio.ensure_future(judge_and_finish())
+                _background_tasks.add(judged_save)
+                judged_save.add_done_callback(_background_tasks.discard)
+                return await asyncio.shield(judged_save)
 
             async for event in streaming.stream_answer(
                 deltas=streaming.deltas_from_message(output.message),
@@ -535,7 +538,7 @@ async def run_turn(
         async for event in streaming.relay_until(events, asyncio.ensure_future(produce())):
             yield event
     finally:
-        if title_task is not None:
+        if title_task is not None and judged_save is None:
             title_task.cancel()
 
 
