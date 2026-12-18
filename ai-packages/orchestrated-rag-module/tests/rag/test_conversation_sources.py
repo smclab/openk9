@@ -77,12 +77,17 @@ def discovery_model() -> FunctionModel:
 
 
 def orchestrator_model(
-    message: str, *, search: bool = True, seen: list = None, verifier_prompts: list = None
+    message: str,
+    *,
+    search: bool = True,
+    seen: list = None,
+    verifier_prompts: list = None,
+    used_sources: list = None,
 ) -> FunctionModel:
     """An orchestrator that calls ``discover`` once (unless ``search`` is off) and answers
-    ``message``. ``seen`` collects the results of ``discover`` the model is shown. The same model
-    judges as Verifier, when it is on: it approves, and ``verifier_prompts`` collects what it
-    was asked."""
+    ``message``, with ``used_sources`` when given. ``seen`` collects the results of ``discover``
+    the model is shown. The same model judges as Verifier, when it is on: it approves, and
+    ``verifier_prompts`` collects what it was asked."""
 
     def decide(messages, info: AgentInfo):
         last = messages[-1].parts[-1]
@@ -97,7 +102,10 @@ def orchestrator_model(
         correction = str(last.content).startswith("The verifier rejected")
         if search and last.part_kind != "tool-return" and not correction:
             return "discover", {"request": {"question": "domanda"}}
-        return info.output_tools[0].name, {"status": "ok", "message": message}
+        answer = {"status": "ok", "message": message}
+        if used_sources is not None:
+            answer["used_sources"] = used_sources
+        return info.output_tools[0].name, answer
 
     def function(messages, info):
         name, args = decide(messages, info)
@@ -111,7 +119,14 @@ def orchestrator_model(
 
 
 def deps_for(
-    found, message, *, search=True, seen=None, verifier_prompts=None, **rag_configuration
+    found,
+    message,
+    *,
+    search=True,
+    seen=None,
+    verifier_prompts=None,
+    used_sources=None,
+    **rag_configuration,
 ):
     """The deps of a turn whose search finds the documents ``found``."""
     return AgenticDeps(
@@ -122,7 +137,11 @@ def deps_for(
         grpc_host_embedding="em:9000",
         tenant_id="t1",
         orchestrator_model=orchestrator_model(
-            message, search=search, seen=seen, verifier_prompts=verifier_prompts
+            message,
+            search=search,
+            seen=seen,
+            verifier_prompts=verifier_prompts,
+            used_sources=used_sources,
         ),
         discovery_model=discovery_model(),
         retrieve_fn=lambda **_: [dict(DOCUMENTS[document_id]) for document_id in found],
@@ -540,6 +559,20 @@ def test_an_answer_without_markers_has_no_sources(monkeypatch):
     assert sources_event(events) == []
     assert documents(events) == []
     assert saved_values(client)["context"] == []
+
+
+def test_the_fallback_to_used_sources_is_logged_once_per_turn(monkeypatch, caplog):
+    """The Verifier reads the cited numbers too: the fallback line comes once, not per reader."""
+    store = _store(monkeypatch, FakeOpenSearch())
+    deps = deps_for(
+        THREE_SOURCES, "Le ferie sono 26 giorni.", used_sources=[1], enable_verifier=True
+    )
+
+    with caplog.at_level(logging.INFO, logger="app.rag.agentic.citations"):
+        events = run_turn(deps, store, 1)
+
+    assert [[s["ordinal"] for s in chunk] for chunk in sources_event(events)] == [[1]]
+    assert caplog.text.count("no marker in the answer: sources from used_sources") == 1
 
 
 def test_the_model_sees_source_numbers_not_document_ids(monkeypatch):

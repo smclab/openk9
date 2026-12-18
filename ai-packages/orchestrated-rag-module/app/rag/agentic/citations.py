@@ -95,17 +95,17 @@ def instructions(retrieve_citations: bool) -> str:
 def cited_numbers(deps: AgenticDeps, output: OrchestratorOutput) -> tuple[list[int], str]:
     """The source numbers the answer cites, in the order it names them, and where they come
     from: the ``[n]`` markers with ``retrieve_citations`` on, when the answer has any, otherwise
-    ``used_sources``. The numbers are not checked against the source list here."""
-    marked = list(dict.fromkeys(int(n) for n in MARKER.findall(output.message or "")))
-    if deps.llm_configuration.get("retrieve_citations"):
-        if marked:
-            return marked, "markers"
-        if output.used_sources:
-            logger.info("[citations] no marker in the answer: sources from used_sources")
-    elif marked:
-        # not asked for with the flag off: counted, and shown as they are
-        logger.warning(f"[citations] markers {marked} with retrieve_citations off")
+    ``used_sources``. The numbers are not checked against the source list here. It logs nothing:
+    the Verifier asks it too, and :func:`cited_refs` logs once per answer."""
+    marked = _markers(output)
+    if deps.llm_configuration.get("retrieve_citations") and marked:
+        return marked, "markers"
     return list(dict.fromkeys(output.used_sources)), "used_sources"
+
+
+def _markers(output: OrchestratorOutput) -> list[int]:
+    """The ``[n]`` markers of the answer, in the order it names them."""
+    return list(dict.fromkeys(int(n) for n in MARKER.findall(output.message or "")))
 
 
 def source_number(deps: AgenticDeps, document_id: str) -> int:
@@ -231,6 +231,11 @@ def cited_refs(deps: AgenticDeps, output: OrchestratorOutput) -> list[DocumentRe
     numbered = bool(deps.llm_configuration.get("retrieve_citations"))
     by_ordinal = {ordinal: source["document_id"] for ordinal, source in deps.sources.items()}
     numbers, origin = cited_numbers(deps, output)
+    if numbered and origin == "used_sources" and numbers:
+        logger.info("[citations] no marker in the answer: sources from used_sources")
+    elif not numbered and (marked := _markers(output)):
+        # not asked for with the flag off: counted, and shown as they are
+        logger.warning(f"[citations] markers {marked} with retrieve_citations off")
     cited, invented = {}, []
     for ordinal in numbers:
         if ordinal in by_ordinal:
