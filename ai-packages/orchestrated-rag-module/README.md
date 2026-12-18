@@ -64,7 +64,7 @@ Each event is a JSON object with a `chunk` and a `type`.
 | `START`     | before the first piece of the answer  | empty                                                          |
 | `CHUNK`     | while the answer is written           | a piece of the answer, with the `[n]` markers of its sources when `retrieve_citations` is on |
 | `REPLACE`   | after the answer, with the Verifier, when it rejected the answer and the correction passed the output guardrail | the whole corrected answer, which replaces the text of the `CHUNK` events |
-| `VERIFICATION` | after the answer (and its `REPLACE`), with the Verifier, for an answer with status `ok` | the verdict on the answer the user keeps: `outcome` is `verified`, `rejected` (with the reason of the Verifier in `reason`) or `verifier_error` (the Verifier failed; `reason` is `null`) |
+| `VERIFICATION` | after the answer (and its `REPLACE`), with the Verifier, for an answer with status `ok`, or `unanswerable` with `verify_unanswerable` | the verdict on the answer the user keeps: `outcome` is `verified`, `rejected` (with the reason of the Verifier in `reason`) or `verifier_error` (the Verifier failed; `reason` is `null`) |
 | `SOURCES`   | after the answer and its verdict, when it cites sources and `retrieve_citations` is on | every cited source: `ordinal`, `document_id`, `title`, `url` |
 | `TITLE`     | after the answer and its verdict, first turn of a logged user's chat | the generated title             |
 | `DOCUMENT`  | after the answer and its verdict, one per cited source | `ordinal` and `citations` (quotes) when `retrieve_citations` is on, `score`, `title`, `url`, `domain` |
@@ -109,8 +109,8 @@ Fields of this module:
 | Field                   | Default | Effect |
 |-------------------------|---------|--------|
 | `max_iterations`        | none    | The request limit of each run of the orchestrator (the answer, and the correction after a rejection of the Verifier); without it there is no request limit, only the six delegations per turn |
-| `enable_verifier`       | `false` | The Verifier checks every sentence of the streamed answer against the source it cites, and the lists for missing items, and the orchestrator corrects a rejected answer once (`REPLACE` and `VERIFICATION` events); off with `bypass_rag`, since there are no documents to check against |
-| `verify_unanswerable`   | `false` | With the Verifier on, it also judges a "not found" answer when the turn delivered documents, and sends it back when they answer the question; one more model request for those turns |
+| `enable_verifier`       | `false` | The Verifier checks every sentence of the streamed answer against the source it cites, and in a second model request, in parallel, the lists for missing items and the statements that the documents do not cover something; the orchestrator corrects a rejected answer once (`REPLACE` and `VERIFICATION` events); off with `bypass_rag`, since there are no documents to check against |
+| `verify_unanswerable`   | `false` | With the Verifier on, it also judges a "not found" answer when the turn delivered documents, and sends it back when they answer the question; the two requests of the Verifier more for those turns |
 | `parallel_discovery`    | `false` | The orchestrator can delegate independent sub-questions in parallel (`discover_many`) |
 | `max_parallel_subtasks` | `3`     | Sub-questions searched in parallel, between 1 and 4 |
 | `enable_intent_detection` | `false` | Detect the domains of the question among the domains of the tenant and filter the searches on them; skipped anyway for a tenant without domains, without domain documents or with `enable_real_time_evaluation` |

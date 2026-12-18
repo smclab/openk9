@@ -107,44 +107,82 @@ def test_a_sentence_that_passes_the_checks_has_no_finding():
     assert findings == []
 
 
-def _verifier_prompt(deps, output):
-    prompts = []
+def _verifier_prompts(deps, output, completeness_verdict=None):
+    """The prompts of the two requests of the Verifier, by system prompt: ``citations`` and
+    ``completeness``. The citations approve; the completeness answers ``completeness_verdict``
+    (``None`` approves). Returns the prompts and the merged verdict."""
+    prompts = {}
 
-    def approve(messages, info: AgentInfo) -> ModelResponse:
-        prompts.append(messages[-1].parts[-1].content)
-        ok = next(tool for tool in info.output_tools if "VerificationOk" in tool.name)
-        return ModelResponse(parts=[ToolCallPart(ok.name, {"status": "ok"})])
+    def judge(messages, info: AgentInfo) -> ModelResponse:
+        system = messages[0].parts[0].content
+        kind = "completeness" if system == verifier.COMPLETENESS_SYSTEM_PROMPT else "citations"
+        prompts[kind] = messages[-1].parts[-1].content
+        verdict = completeness_verdict if kind == "completeness" else None
+        name = "VerificationOk" if verdict is None else "VerificationFailed"
+        tool = next(tool for tool in info.output_tools if name in tool.name)
+        return ModelResponse(parts=[ToolCallPart(tool.name, verdict or {"status": "ok"})])
 
-    asyncio.run(verifier.verify(output=output, deps=deps, model=FunctionModel(approve)))
-    return prompts
+    verdict = asyncio.run(verifier.verify(output=output, deps=deps, model=FunctionModel(judge)))
+    return prompts, verdict
 
 
-def test_the_findings_go_to_the_judgment_in_a_single_request():
+def test_the_findings_go_to_the_citation_judgment():
     deps = _deps(MANUALE, CONTRATTO)
     deps.question = "Quante ferie ho?"
 
-    prompts = _verifier_prompt(deps, _ok("Le ferie sono 26 giorni [2]."))
+    prompts, _ = _verifier_prompts(deps, _ok("Le ferie sono 26 giorni [2]."))
 
-    assert len(prompts) == 1
-    assert 'Automatic checks:\n- "Le ferie sono 26 giorni [2]." - not in source [2]: 26' in prompts[0]
+    finding = 'Automatic checks:\n- "Le ferie sono 26 giorni [2]." - not in source [2]: 26'
+    assert finding in prompts["citations"]
+    assert "Automatic checks" not in prompts["completeness"]
 
 
 def test_without_findings_the_prompt_says_so():
     deps = _deps(MANUALE)
     deps.question = "Quante ferie ho?"
 
-    [prompt] = _verifier_prompt(deps, _ok("Le ferie sono 26 giorni [1]."))
+    prompts, _ = _verifier_prompts(deps, _ok("Le ferie sono 26 giorni [1]."))
 
-    assert "Automatic checks: none" in prompt
+    assert "Automatic checks: none" in prompts["citations"]
 
 
-def test_the_prompt_asks_for_the_cited_source_lists_and_refusals():
-    prompt = verifier.VERIFIER_SYSTEM_PROMPT
+def test_lists_and_refusals_are_judged_in_a_request_of_their_own():
+    """With one judgment for everything gpt-4.1-mini checked the citations only: the lists and
+    the "not found" answers have a request of their own, with the question, the answer and the
+    documents."""
+    deps = _deps(ASSENZE)
+    deps.question = "Quali tipi di assenza ci sono?"
+    answer = "Le assenze sono ferie e permessi [1]."
 
-    assert '"cite"' in prompt
-    assert "missing_items" in prompt
-    assert "do not answer" in prompt
-    assert "Do not reject an answer for being incomplete" not in prompt
+    prompts, _ = _verifier_prompts(deps, _ok(answer))
+
+    assert set(prompts) == {"citations", "completeness"}
+    assert prompts["completeness"].startswith(f"User question:\n{deps.question}")
+    assert answer in prompts["completeness"]
+    assert ASSENZE["content"] in prompts["completeness"]
+
+
+def test_the_two_verdicts_become_one():
+    deps = _deps(ASSENZE)
+    deps.question = "Quali tipi di assenza ci sono?"
+    missing = {"reason": "incomplete list", "missing_items": ["malattia [1]"]}
+
+    _, verdict = _verifier_prompts(deps, _ok("Le assenze sono ferie e permessi [1]."), missing)
+
+    assert isinstance(verdict, VerificationFailed)
+    assert verdict.reason == "incomplete list"
+    assert verdict.missing_items == ["malattia [1]"]
+
+
+def test_each_prompt_asks_for_its_own_checks():
+    citations_rule = verifier.VERIFIER_SYSTEM_PROMPT
+    completeness_rule = verifier.COMPLETENESS_SYSTEM_PROMPT
+
+    assert '"cite"' in citations_rule
+    assert "missing_items" not in citations_rule
+    assert "missing_items" in completeness_rule
+    assert "do not cover" in completeness_rule and "do not answer" in completeness_rule
+    assert "Do not reject an answer for being incomplete" not in citations_rule
 
 
 # --------------------------------------------------------------------------- #
@@ -331,17 +369,19 @@ def test_a_correct_statement_of_absence_is_approved():
     deps = _deps(TEMPO_PIENO)
     deps.question = "Quante ferie ha un part-time?"
 
-    [prompt] = _verifier_prompt(deps, _ok(ABSENCE_ANSWER))
+    prompts, _ = _verifier_prompts(deps, _ok(ABSENCE_ANSWER))
 
-    # the code finds nothing to flag, and the prompt tells the model the statement needs no source
-    assert "Automatic checks: none" in prompt
+    # the code finds nothing to flag, and the citation prompt says the statement needs no source:
+    # whether it is true is the judgment of the completeness request
+    assert "Automatic checks: none" in prompts["citations"]
     rule = verifier.VERIFIER_SYSTEM_PROMPT
     assert "do not cover" in rule and "needs no source" in rule
 
 
 def test_a_false_statement_of_absence_is_rejected():
     """Scenario: una frase di assenza falsa viene bocciata."""
-    rule = verifier.VERIFIER_SYSTEM_PROMPT.split("needs no source", 1)[1].split("\n- ", 1)[0]
+    rule = verifier.COMPLETENESS_SYSTEM_PROMPT.split("do not cover something", 1)[1]
+    rule = rule.split("\n\n", 1)[0]
 
-    assert "unless one of the documents does cover it" in rule
+    assert "If one of them covers it" in rule
     assert '"remove"' in rule and "missing_items" in rule

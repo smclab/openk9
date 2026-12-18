@@ -150,8 +150,8 @@ def verifier_enabled(rag_configuration: dict) -> bool:
 
 def answer_to_verify(output: OrchestratorOutput, deps: AgenticDeps) -> bool:
     """Se il Verifier giudica la risposta: una risposta "ok" sempre; un "non ho trovato" solo con
-    ``verify_unanswerable`` e un documento consegnato che potrebbe rispondere, perche' costa una
-    chiamata in piu'."""
+    ``verify_unanswerable`` e un documento consegnato che potrebbe rispondere, perche' costa le
+    richieste del Verifier."""
     return output.status == "ok" or (
         output.status == "unanswerable"
         and bool(deps.delivered_ids)

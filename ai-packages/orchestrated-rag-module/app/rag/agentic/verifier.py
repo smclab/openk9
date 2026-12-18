@@ -25,9 +25,10 @@ giro dell'orchestratore con le istruzioni di riparazione (cambiare numero, cerca
 frase non sostenuta, aggiungere gli elementi mancanti), consegnato come risposta sostitutiva.
 Attivo solo con flag ``enable_verifier``.
 
-Il Verifier controlla le citazioni (#2781): prima :func:`citation_checks` nel codice, poi una sola
-richiesta al modello che dice, frase per frase, se la sostiene la fonte citata, un'altra fonte
-consegnata o nessuna, e nelle domande a elenco quali elementi mancano. Giudica sugli stessi
+Il Verifier controlla le citazioni (#2781): prima :func:`citation_checks` nel codice, poi due
+richieste al modello, in parallelo. La prima dice, frase per frase, se la sostiene la fonte citata,
+un'altra fonte consegnata o nessuna; la seconda, nelle domande a elenco quali elementi mancano, e se
+un «non ho trovato» e' falso. Giudica sugli stessi
 documenti consegnati all'orchestratore (``deps.delivered_ids``), con il testo che ha letto
 (``citations.deliver``), piu' le fonti citate consegnate in un turno prima, con il testo salvato
 nella lista delle fonti.
@@ -38,6 +39,7 @@ non cresce con i turni. Il verdetto finale resta nella history dell'orchestrator
 (``orchestrator.history_with_verdict``).
 """
 
+import asyncio
 import re
 
 from pydantic_ai import Agent
@@ -59,7 +61,8 @@ question, a proposed answer, the source numbers the answer cites with its [n] ma
 of automatic checks on its citations, and the full content of the documents the answer was written
 from and of the sources it cites from earlier answers, each with its source number.
 
-Your job is to check the citations of the answer, sentence by sentence, all in this one judgment.
+Your job is to check the citations of the answer, sentence by sentence. Whether a list is complete
+and whether a "not found" is true is checked apart: do not judge them here.
 
 - A sentence that ends with the marker [n] must be supported by source n: source n states it, or
   it follows directly from source n (counting the items of a list, adding up figures, combining
@@ -73,33 +76,48 @@ Your job is to check the citations of the answer, sentence by sentence, all in t
 - An automatic finding means that the code did not find a figure or a name of the sentence in the
   source it cites, or that the sentence cites a number that is no source. It is a hint, not a
   verdict: check the sentence against the documents yourself.
-- When the question asks for a list (kinds, cases, items, steps), report in `missing_items` every
-  item that the documents contain and the answer leaves out, each with its source number.
 - A statement that the documents do not cover something ("the documents do not mention the
   part-time case", or an answer that says they do not answer the question) needs no source: no
-  document can state that something is missing. Approve it,
-  unless one of the documents does cover it: then report that sentence with action "remove" and,
-  in `missing_items`, what the documents say, with its source number.
+  document can state that something is missing. Approve it here.
 - Cited source numbers must be among the provided documents.
 
-Return VerificationOk when every sentence is supported by the source it cites, no item of a list
-is missing and the answer does not deny what the documents say.
+Return VerificationOk when every sentence is supported by the source it cites.
 
-Otherwise return VerificationFailed with a short `reason`, in `unsupported_claims` every sentence
-that its source does not support, quoted as written, each with an action:
+Otherwise return VerificationFailed with a short `reason`, and in `unsupported_claims` every
+sentence that its source does not support, quoted as written, each with an action:
 - "cite" when another of the documents supports it, with that number in `source`;
 - "search" when the documents simply do not mention it (another search may find it);
-- "remove" when the documents contradict it, or it cannot come from documents at all;
-and in `missing_items` the items the answer leaves out."""
+- "remove" when the documents contradict it, or it cannot come from documents at all."""
+
+COMPLETENESS_SYSTEM_PROMPT = """You are a Verifier for a document RAG system. You are given a user
+question, a proposed answer, and the full content of the documents the answer was written from,
+each with its source number.
+
+Your job is to check two things only, against the documents:
+
+- When the question asks for a list (kinds, cases, items, steps, courses, requirements), report in
+  `missing_items` every item that the documents contain and the answer leaves out, each with its
+  source number. Read every document to the end: an item may be anywhere in it.
+- When the answer says that the documents do not cover something ("the documents do not mention
+  the duration", "I could not find who it is for", or that they do not answer the question), look
+  for it in every document. If one of them covers it, report that sentence in `unsupported_claims`,
+  quoted as written, with action "remove", and in `missing_items` what the documents say, with its
+  source number. If none covers it, the statement is correct.
+
+Do not judge whether the other sentences are supported: that is checked apart. Judge only against
+the documents, not with your own knowledge.
+
+Return VerificationOk when no item of a list is missing and the answer does not deny what the
+documents say. Otherwise return VerificationFailed with a short `reason`."""
 
 
-def build_verifier_agent(model) -> Agent:
+def build_verifier_agent(model, system_prompt: str = VERIFIER_SYSTEM_PROMPT) -> Agent:
     return Agent(
         model,
         name="verifier",
         output_type=[VerificationOk, VerificationFailed],
         deps_type=AgenticDeps,
-        system_prompt=VERIFIER_SYSTEM_PROMPT,
+        system_prompt=system_prompt,
         # un giudizio, non una generazione: stessa risposta, stesso verdetto
         model_settings={"temperature": 0},
     )
@@ -188,23 +206,39 @@ async def verify(
     usage=None,
     model=None,
 ) -> VerifierOutput:
-    """Esegue il Verifier sull'output dell'orchestratore. ``usage`` per il conteggio cumulativo."""
-    agent = build_verifier_agent(model or deps.orchestrator_model)
-    prompt = (
-        f"User question:\n{deps.question}\n\n"
-        f"Proposed answer:\n{output.message}\n\n"
-        f"Cited sources: {_cited_sources(deps, output)}\n\n"
-        f"{_render_findings(citation_checks(deps, output.message))}\n\n"
-        f"Documents:\n{_render_documents(deps, output)}"
+    """Esegue il Verifier sull'output dell'orchestratore. ``usage`` per il conteggio cumulativo.
+
+    Due richieste al modello, in parallelo: le citazioni frase per frase, e la completezza, cioe'
+    gli elementi mancanti di un elenco e i «non ho trovato» falsi. Con un solo giudizio per tutto
+    un modello piccolo (gpt-4.1-mini) controllava solo le citazioni. I due verdetti diventano uno.
+    """
+    model = model or deps.orchestrator_model
+    question = f"User question:\n{deps.question}\n\nProposed answer:\n{output.message}\n\n"
+    documents = f"Documents:\n{_render_documents(deps, output)}"
+    citations_prompt = (
+        question
+        + f"Cited sources: {_cited_sources(deps, output)}\n\n"
+        + f"{_render_findings(citation_checks(deps, output.message))}\n\n"
+        + documents
     )
     logger.debug(f"[verifier] verifica risposta per q={deps.question!r}")
-    result = await agent.run(prompt, deps=deps, usage=usage, conversation_id=deps.chat_id)
-    verdict = result.output
+    completeness = build_verifier_agent(model, COMPLETENESS_SYSTEM_PROMPT)
+    cited, complete = await asyncio.gather(
+        _judge(build_verifier_agent(model), citations_prompt, deps, usage),
+        _judge(completeness, question + documents, deps, usage),
+    )
+    verdict = _merge(cited, complete)
     failed = isinstance(verdict, VerificationFailed)
     # The verdict at INFO, the text of the claims only at DEBUG.
     logger.info(
         f"[verifier] verdetto={'FAILED' if failed else 'OK'}"
-        + (f" unsupported_claims={len(verdict.unsupported_claims)}" if failed else "")
+        f" citazioni={_outcome(cited)} completezza={_outcome(complete)}"
+        + (
+            f" unsupported_claims={len(verdict.unsupported_claims)}"
+            f" missing_items={len(verdict.missing_items)}"
+            if failed
+            else ""
+        )
     )
     if failed:
         logger.debug(
@@ -212,3 +246,25 @@ async def verify(
             + str([(c.action, c.claim) for c in verdict.unsupported_claims])
         )
     return verdict
+
+
+async def _judge(agent: Agent, prompt: str, deps: AgenticDeps, usage) -> VerifierOutput:
+    result = await agent.run(prompt, deps=deps, usage=usage, conversation_id=deps.chat_id)
+    return result.output
+
+
+def _outcome(verdict: VerifierOutput) -> str:
+    return "FAILED" if isinstance(verdict, VerificationFailed) else "OK"
+
+
+def _merge(*verdicts: VerifierOutput) -> VerifierOutput:
+    """Un verdetto solo: approvata se tutti approvano, altrimenti bocciata con i motivi, le frasi
+    da correggere e gli elementi mancanti di tutti."""
+    failed = [v for v in verdicts if isinstance(v, VerificationFailed)]
+    if not failed:
+        return VerificationOk()
+    return VerificationFailed(
+        reason="; ".join(v.reason for v in failed),
+        unsupported_claims=[claim for v in failed for claim in v.unsupported_claims],
+        missing_items=[item for v in failed for item in v.missing_items],
+    )
