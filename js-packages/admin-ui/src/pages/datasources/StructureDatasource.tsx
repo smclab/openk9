@@ -51,6 +51,7 @@ export const TabsSection = ({
   dynamicTemplate,
   changeValueTemplate,
   dynamicFormJson,
+  jsonConfigMismatches,
   loadingFormCustom,
   isRecap,
   handleDatasource,
@@ -120,6 +121,7 @@ export const TabsSection = ({
           dynamicTemplate={dynamicTemplate}
           changeValueTemplate={changeValueTemplate}
           dynamicFormJson={dynamicFormJson}
+          jsonConfigMismatches={jsonConfigMismatches}
           loadingFormCustom={loadingFormCustom}
         />
       )}

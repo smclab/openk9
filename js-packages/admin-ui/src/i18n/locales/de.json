@@ -745,7 +745,35 @@
         "link": "Verbinden",
         "unlink": "Trennen",
         "add-enrich-item": "Anreicherungselement hinzufügen",
-        "create-enrich-item": "Anreicherungselement erstellen"
+        "create-enrich-item": "Anreicherungselement erstellen",
+        "json-config-mismatch": {
+          "title-warning": "Die gespeicherte Konfiguration passt nicht zum Formular des Konnektors",
+          "title-info": "Der Konnektor hat Felder, die in der gespeicherten Konfiguration fehlen",
+          "summary-warning": "Gefundene Abweichungen: {{count}}. Das Formular zeigt die Werte, die es stattdessen verwenden würde.",
+          "summary-info": "Felder des Konnektors, die in der gespeicherten Konfiguration fehlen: {{count}}.",
+          "show-details": "Details anzeigen",
+          "hide-details": "Details ausblenden",
+          "invalid-json": "Die gespeicherte Konfiguration ist kein gültiges JSON-Objekt: Das Formular beginnt mit den Standardwerten.",
+          "unknown-key": "{{value}}. Das Formular kennt diesen Schlüssel nicht: Wenn Sie die Konfiguration des Konnektors ändern, wird er nicht beibehalten.",
+          "invalid-option": "{{value}} gehört nicht zu den vorgesehenen Optionen ({{options}}). Das Formular zeigt stattdessen die erste Option.",
+          "wrong-type": "gefunden: {{found}} ({{value}}), das Formular erwartet {{expected}}.",
+          "unsupported-field": "der Konnektor gibt den Typ „{{type}}“ an, den das Panel nicht darstellen kann: Das Feld fehlt im Formular.",
+          "unsupported-label": "der Konnektor gibt dem Feld keine Beschriftung, daher zeigt das Panel es nicht an.",
+          "unsupported-value": "Der gespeicherte Wert, {{value}}, geht verloren, wenn Sie die Konfiguration des Konnektors ändern.",
+          "missing-title": "Felder des Konnektors, die in der gespeicherten Konfiguration fehlen",
+          "missing-field": "Standardwert {{value}}",
+          "save-note": "Solange Sie die Konfiguration des Konnektors nicht ändern, bleibt beim Speichern die gespeicherte erhalten. Wenn Sie sie ändern, wird gespeichert, was Sie im Formular sehen.",
+          "save-note-rewritten": "Das Formular hat die oben genannte String-Map bereits umgeschrieben: Beim Speichern wird, auch ohne Änderung der Konfiguration des Konnektors, gespeichert, was Sie im Formular sehen, und die Schlüssel, die das Formular nicht kennt, gehen verloren.",
+          "type": {
+            "list": "eine Liste",
+            "object": "ein Objekt",
+            "textMap": "ein Objekt mit Textwerten",
+            "boolean": "ein Boolean",
+            "number": "eine Zahl",
+            "text": "ein Text",
+            "null": "null"
+          }
+        }
       },
       "cron": {
         "invalid-cron-expression": "Ungültiger Cron-Ausdruck",

@@ -745,7 +745,35 @@
         "link": "Collega",
         "unlink": "Scollega",
         "add-enrich-item": "Aggiungi elemento di arricchimento",
-        "create-enrich-item": "Crea elemento di arricchimento"
+        "create-enrich-item": "Crea elemento di arricchimento",
+        "json-config-mismatch": {
+          "title-warning": "La configurazione salvata non combacia con il form del connettore",
+          "title-info": "Il connettore ha campi che la configurazione salvata non ha",
+          "summary-warning": "Differenze trovate: {{count}}. Il form mostra i valori che userebbe al loro posto.",
+          "summary-info": "Campi del connettore che la configurazione salvata non ha: {{count}}.",
+          "show-details": "Mostra dettagli",
+          "hide-details": "Nascondi dettagli",
+          "invalid-json": "La configurazione salvata non è un oggetto JSON valido: il form parte dai default.",
+          "unknown-key": "{{value}}. Il form non conosce questa chiave: se modifichi la configurazione del connettore, non verrà conservata.",
+          "invalid-option": "{{value}} non è fra le opzioni previste ({{options}}). Al suo posto il form mostra la prima opzione.",
+          "wrong-type": "trovato {{found}} ({{value}}), il form si aspetta {{expected}}.",
+          "unsupported-field": "il connettore lo dichiara di tipo «{{type}}», che il pannello non sa mostrare: non compare nel form.",
+          "unsupported-label": "il connettore non gli dà un'etichetta, quindi il pannello non lo mostra.",
+          "unsupported-value": "Il valore salvato, {{value}}, si perde se modifichi la configurazione del connettore.",
+          "missing-title": "Campi del connettore che la configurazione salvata non ha",
+          "missing-field": "default {{value}}",
+          "save-note": "Finché non modifichi la configurazione del connettore, salvando resta quella salvata. Se la modifichi, si salva quello che vedi nel form.",
+          "save-note-rewritten": "Il form ha già riscritto la string map segnalata qui sopra: salvando, anche senza toccare la configurazione del connettore, si salva quello che vedi nel form e le chiavi che il form non conosce si perdono.",
+          "type": {
+            "list": "una lista",
+            "object": "un oggetto",
+            "textMap": "un oggetto con valori di testo",
+            "boolean": "un booleano",
+            "number": "un numero",
+            "text": "un testo",
+            "null": "null"
+          }
+        }
       },
       "cron": {
         "invalid-cron-expression": "Espressione cron non valida",

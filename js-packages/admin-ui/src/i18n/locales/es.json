@@ -745,7 +745,35 @@
         "link": "Vincular",
         "unlink": "Desvincular",
         "add-enrich-item": "Añadir elemento de enriquecimiento",
-        "create-enrich-item": "Crear elemento de enriquecimiento"
+        "create-enrich-item": "Crear elemento de enriquecimiento",
+        "json-config-mismatch": {
+          "title-warning": "La configuración guardada no coincide con el formulario del conector",
+          "title-info": "El conector tiene campos que faltan en la configuración guardada",
+          "summary-warning": "Diferencias encontradas: {{count}}. El formulario muestra los valores que usaría en su lugar.",
+          "summary-info": "Campos del conector que faltan en la configuración guardada: {{count}}.",
+          "show-details": "Mostrar detalles",
+          "hide-details": "Ocultar detalles",
+          "invalid-json": "La configuración guardada no es un objeto JSON válido: el formulario parte de los valores predeterminados.",
+          "unknown-key": "{{value}}. El formulario no conoce esta clave: si modificas la configuración del conector, no se conservará.",
+          "invalid-option": "{{value}} no está entre las opciones previstas ({{options}}). El formulario muestra la primera opción en su lugar.",
+          "wrong-type": "encontrado {{found}} ({{value}}), el formulario espera {{expected}}.",
+          "unsupported-field": "el conector lo declara de tipo «{{type}}», que el panel no sabe mostrar: no aparece en el formulario.",
+          "unsupported-label": "el conector no le da una etiqueta, así que el panel no lo muestra.",
+          "unsupported-value": "El valor guardado, {{value}}, se pierde si modificas la configuración del conector.",
+          "missing-title": "Campos del conector que faltan en la configuración guardada",
+          "missing-field": "predeterminado {{value}}",
+          "save-note": "Mientras no modifiques la configuración del conector, al guardar se mantiene la guardada. Si la modificas, se guarda lo que ves en el formulario.",
+          "save-note-rewritten": "El formulario ya ha reescrito el string map indicado arriba: al guardar, aunque no toques la configuración del conector, se guarda lo que ves en el formulario y se pierden las claves que el formulario no conoce.",
+          "type": {
+            "list": "una lista",
+            "object": "un objeto",
+            "textMap": "un objeto con valores de texto",
+            "boolean": "un booleano",
+            "number": "un número",
+            "text": "un texto",
+            "null": "null"
+          }
+        }
       },
       "cron": {
         "invalid-cron-expression": "Expresión cron no válida",

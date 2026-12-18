@@ -20,6 +20,7 @@ import { Section } from "./components/Sections/Connectors/ConfigureConnectors";
 import { ConnectionData, PluginDriverRequestBody } from "./types";
 import { defaultModal } from "./components/Sections/DataSource/ConfigureDatasource";
 import { ChangeValueKey, Template } from "./components/Sections/DataSource/DynamicForm";
+import { JsonConfigMismatch } from "./components/Sections/DataSource/jsonConfigMismatches";
 
 type ModalState = typeof defaultModal;
 
@@ -52,6 +53,7 @@ export type tabsPropsConstructor = {
   dynamicTemplate: Template | null;
   changeValueTemplate: ChangeValueKey;
   dynamicFormJson: string | null;
+  jsonConfigMismatches: JsonConfigMismatch[];
   loadingFormCustom: boolean;
   isRecap: boolean;
   handleDatasource: () => void;

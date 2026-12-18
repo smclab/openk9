@@ -745,7 +745,35 @@
         "link": "Lier",
         "unlink": "Délier",
         "add-enrich-item": "Ajouter un élément d'enrichissement",
-        "create-enrich-item": "Créer un élément d'enrichissement"
+        "create-enrich-item": "Créer un élément d'enrichissement",
+        "json-config-mismatch": {
+          "title-warning": "La configuration enregistrée ne correspond pas au formulaire du connecteur",
+          "title-info": "Le connecteur a des champs absents de la configuration enregistrée",
+          "summary-warning": "Différences trouvées : {{count}}. Le formulaire affiche les valeurs qu'il utiliserait à la place.",
+          "summary-info": "Champs du connecteur absents de la configuration enregistrée : {{count}}.",
+          "show-details": "Afficher les détails",
+          "hide-details": "Masquer les détails",
+          "invalid-json": "La configuration enregistrée n'est pas un objet JSON valide : le formulaire part des valeurs par défaut.",
+          "unknown-key": "{{value}}. Le formulaire ne connaît pas cette clé : si vous modifiez la configuration du connecteur, elle ne sera pas conservée.",
+          "invalid-option": "{{value}} ne fait pas partie des options prévues ({{options}}). Le formulaire affiche la première option à la place.",
+          "wrong-type": "trouvé {{found}} ({{value}}), le formulaire attend {{expected}}.",
+          "unsupported-field": "le connecteur le déclare de type « {{type}} », que le panneau ne sait pas afficher : il n'apparaît pas dans le formulaire.",
+          "unsupported-label": "le connecteur ne lui donne pas de libellé, le panneau ne l'affiche donc pas.",
+          "unsupported-value": "La valeur enregistrée, {{value}}, est perdue si vous modifiez la configuration du connecteur.",
+          "missing-title": "Champs du connecteur absents de la configuration enregistrée",
+          "missing-field": "par défaut {{value}}",
+          "save-note": "Tant que vous ne modifiez pas la configuration du connecteur, l'enregistrement conserve celle qui est enregistrée. Si vous la modifiez, c'est ce que vous voyez dans le formulaire qui est enregistré.",
+          "save-note-rewritten": "Le formulaire a déjà réécrit la string map signalée ci-dessus : l'enregistrement, même sans toucher à la configuration du connecteur, enregistre ce que vous voyez dans le formulaire, et les clés que le formulaire ne connaît pas sont perdues.",
+          "type": {
+            "list": "une liste",
+            "object": "un objet",
+            "textMap": "un objet avec des valeurs texte",
+            "boolean": "un booléen",
+            "number": "un nombre",
+            "text": "un texte",
+            "null": "null"
+          }
+        }
       },
       "cron": {
         "invalid-cron-expression": "Expression cron non valide",

@@ -25,6 +25,7 @@ import { Navigate, useNavigate, useParams } from "react-router-dom";
 import { Provisioning, useDataSourceQuery } from "../../graphql-generated";
 import { Section } from "./components/Sections/Connectors/ConfigureConnectors";
 import DynamicForm, { Field } from "./components/Sections/DataSource/DynamicForm";
+import { findJsonConfigMismatches } from "./components/Sections/DataSource/jsonConfigMismatches";
 import { PluginDriverDto } from "openapi-generated";
 import { PluginDriverRequestBody } from "./types";
 import { defaultModal, useGenerateDocumentTypesMutation } from "./Function";
@@ -100,6 +101,19 @@ export function SaveDatasource({ setExtraFab }: { setExtraFab: (fab: React.React
     String(pluginDriverId) !== String(datasourceQuery.data?.datasource?.pluginDriver?.id);
   const jsonConfig =
     dynamicTemplate && isConnectorConfigChanged ? dynamicFormJson || formValues.jsonConfig : formValues.jsonConfig;
+
+  // Only a saved datasource on its saved connector has a jsonConfig the form can disagree with.
+  const savedPluginDriverId = datasourceQuery.data?.datasource?.pluginDriver?.id;
+  const jsonConfigMismatches = React.useMemo(
+    () =>
+      datasourceId !== "new" &&
+      recoveryFormStandart &&
+      formValues.jsonConfig &&
+      String(pluginDriverId) === String(savedPluginDriverId)
+        ? findJsonConfigMismatches(recoveryFormStandart, formValues.jsonConfig)
+        : [],
+    [datasourceId, recoveryFormStandart, formValues.jsonConfig, pluginDriverId, savedPluginDriverId],
+  );
 
   const hasMissingRequiredDynamic =
     isConnectorConfigChanged && !!dynamicTemplate?.fields?.some((f) => f?.required && isFieldEmpty(f));
@@ -544,6 +558,7 @@ export function SaveDatasource({ setExtraFab }: { setExtraFab: (fab: React.React
         dynamicTemplate={dynamicTemplate}
         changeValueTemplate={changeValueTemplate}
         dynamicFormJson={dynamicFormJson}
+        jsonConfigMismatches={jsonConfigMismatches}
         loadingFormCustom={loadingFormCustom}
         isRecap={isRecap}
         handleDatasource={handleDatasource}

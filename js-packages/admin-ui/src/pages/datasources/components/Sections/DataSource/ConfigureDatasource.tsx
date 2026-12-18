@@ -48,6 +48,8 @@ import { ConnectionData, PluginDriverRequestBody } from "../../../types";
 import { BoxArea } from "../../BoxArea";
 import { DateTimeSection } from "./DateTimeSection";
 import { ChangeValueKey, GenerateDynamicForm, Template } from "./DynamicForm";
+import { JsonConfigMismatchAlert } from "./JsonConfigMismatchAlert";
+import { JsonConfigMismatch } from "./jsonConfigMismatches";
 import { useTranslation } from "react-i18next";
 
 export const defaultModal = {
@@ -66,6 +68,7 @@ export function ConfigureDatasource({
   tabs,
   datasourceId,
   dynamicFormJson,
+  jsonConfigMismatches,
   loadingFormCustom,
   dynamicTemplate,
   changeValueTemplate,
@@ -80,6 +83,7 @@ export function ConfigureDatasource({
   setFormCustom: React.Dispatch<React.SetStateAction<CustomForm[] | undefined>>;
   datasourceId: string;
   dynamicFormJson: string | null;
+  jsonConfigMismatches: JsonConfigMismatch[];
   loadingFormCustom: boolean;
   dynamicTemplate: Template | null;
   changeValueTemplate: ChangeValueKey;
@@ -108,11 +112,14 @@ export function ConfigureDatasource({
           <Box sx={{ display: "flex", flexDirection: "column", gap: "20px" }}>
             {!loadingFormCustom ? (
               dynamicTemplate ? (
-                <GenerateDynamicForm
-                  templates={dynamicTemplate}
-                  changeValueKey={changeValueTemplate}
-                  disabled={disabled}
-                />
+                <>
+                  <JsonConfigMismatchAlert mismatches={jsonConfigMismatches} readOnly={disabled} />
+                  <GenerateDynamicForm
+                    templates={dynamicTemplate}
+                    changeValueKey={changeValueTemplate}
+                    disabled={disabled}
+                  />
+                </>
               ) : (
                 <CodeInput
                   language="json"

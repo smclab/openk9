@@ -125,8 +125,21 @@ export default function DynamicForm({
   return { dynamicTemplate, changeValueTemplate, dynamicFormJson, isChanged };
 }
 
+/** The saved jsonConfig is free text: null when it is not a JSON object. */
+export function parseJsonConfig(jsonConfig: string): Record<string, unknown> | null {
+  try {
+    const parsed: unknown = JSON.parse(jsonConfig);
+    return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : null;
+  } catch {
+    return null;
+  }
+}
+
 function convertJsonToTemplate({ template, jsonConfig }: { template: Template; jsonConfig: string }): Template {
-  const parsedConfig = JSON.parse(jsonConfig);
+  // a jsonConfig that cannot be read leaves the form on its defaults instead of breaking the page
+  const parsedConfig = parseJsonConfig(jsonConfig) ?? {};
 
   const updatedFields = template.fields.map((field) => {
     if (parsedConfig[field.name] !== undefined) {
@@ -162,7 +175,8 @@ function convertJsonToTemplate({ template, jsonConfig }: { template: Template; j
         } else {
           updatedValues = [
             {
-              value: fieldConfig,
+              // taken as saved, like before the parse was guarded: the mismatch warning reports a wrong type
+              value: fieldConfig as FieldValue["value"],
               isDefault: true,
             },
           ];
@@ -177,7 +191,7 @@ function convertJsonToTemplate({ template, jsonConfig }: { template: Template; j
       } else {
         updatedValues = [
           {
-            value: fieldConfig,
+            value: fieldConfig as FieldValue["value"],
             isDefault: true,
           },
         ];
@@ -236,7 +250,7 @@ function convertTemplateToJson(template: Template): string {
   return JSON.stringify(jsonConfig);
 }
 
-function getDefaultValue(field: Field): string | number | boolean | string[] | Record<string, string> {
+export function getDefaultValue(field: Field): string | number | boolean | string[] | Record<string, string> {
   if (!field.values || field.values.length === 0) {
     switch (field.type) {
       case "text":
@@ -609,31 +623,41 @@ export function GenerateDynamicForm({
   );
 }
 
+const SUPPORTED_FIELD_TYPES: ReadonlyArray<string> = [
+  "text",
+  "number",
+  "list",
+  "select",
+  "boolean",
+  "password",
+  "email",
+  "time",
+  "date",
+  "url",
+  "checkbox",
+  "stringMap",
+  "multiselect",
+] satisfies ReadonlyArray<Field["type"]>;
+
+/** The field types the form can render; a template field of any other type is skipped. */
+export function isSupportedFieldType(type: unknown): type is Field["type"] {
+  return typeof type === "string" && SUPPORTED_FIELD_TYPES.includes(type);
+}
+
+/** A template field the form can render; the form skips any other. */
+export function isRenderableField(field: Partial<Field>): field is Field {
+  return typeof field.label === "string" && typeof field.name === "string" && isSupportedFieldType(field.type);
+}
+
 function filterValidFields(template: unknown): Template | null {
   if (!template || typeof template !== "object" || !("fields" in template) || !Array.isArray(template.fields)) {
     console.log("Template structure is invalid");
     return null;
   }
   const templateFields: unknown[] = template.fields;
-  const validTypes = [
-    "text",
-    "number",
-    "list",
-    "select",
-    "boolean",
-    "password",
-    "email",
-    "time",
-    "date",
-    "url",
-    "checkbox",
-    "stringMap",
-    "multiselect",
-  ];
   const validFields = templateFields.filter((field): field is Field => {
     if (!field || typeof field !== "object") return false;
-    const { label, name, type } = field as Partial<Field>;
-    const isFieldValid = typeof label === "string" && typeof name === "string" && validTypes.includes(type as string);
+    const isFieldValid = isRenderableField(field as Partial<Field>);
     if (!isFieldValid) {
       console.log("Invalid field:", field);
     }

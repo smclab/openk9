@@ -745,7 +745,35 @@
         "link": "Link",
         "unlink": "Unlink",
         "add-enrich-item": "Add Enrich Item",
-        "create-enrich-item": "Create Enrich Item"
+        "create-enrich-item": "Create Enrich Item",
+        "json-config-mismatch": {
+          "title-warning": "The saved configuration does not match the connector form",
+          "title-info": "The connector has fields the saved configuration lacks",
+          "summary-warning": "Differences found: {{count}}. The form shows the values it would use instead.",
+          "summary-info": "Connector fields the saved configuration lacks: {{count}}.",
+          "show-details": "Show details",
+          "hide-details": "Hide details",
+          "invalid-json": "The saved configuration is not a valid JSON object: the form starts from the defaults.",
+          "unknown-key": "{{value}}. The form does not know this key: if you edit the connector configuration, it will not be kept.",
+          "invalid-option": "{{value}} is not one of the expected options ({{options}}). The form shows the first option instead.",
+          "wrong-type": "found {{found}} ({{value}}), the form expects {{expected}}.",
+          "unsupported-field": "the connector declares it as \"{{type}}\", a type the panel cannot show: it is not in the form.",
+          "unsupported-label": "the connector gives it no label, so the panel does not show it.",
+          "unsupported-value": "The saved value, {{value}}, is lost if you edit the connector configuration.",
+          "missing-title": "Connector fields the saved configuration lacks",
+          "missing-field": "default {{value}}",
+          "save-note": "Until you edit the connector configuration, saving keeps the saved one. If you edit it, what you see in the form is saved.",
+          "save-note-rewritten": "The form has already rewritten the string map listed above: saving, even without touching the connector configuration, saves what you see in the form, and the keys the form does not know are lost.",
+          "type": {
+            "list": "a list",
+            "object": "an object",
+            "textMap": "an object with text values",
+            "boolean": "a boolean",
+            "number": "a number",
+            "text": "a text",
+            "null": "null"
+          }
+        }
       },
       "cron": {
         "invalid-cron-expression": "Invalid Cron Expression",
