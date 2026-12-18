@@ -30,6 +30,8 @@ export default defineConfig(() => {
       noCustomOutput(),
     ],
     resolve: { extensions: [".tsx", ".ts", ".js"] },
+    // "type": "module" gives require() of the CJS externals Node interop, which loses styled-components' default export
+    legacy: { inconsistentCjsInterop: true },
     // bundled CommonJS code reads global, which Vite 7 rewrote and Vite 8 leaves to the browser
     define: { global: "globalThis" },
     build: {
