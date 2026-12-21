@@ -124,9 +124,7 @@ export function SingleMessage({
     };
   };
 
-  // without a name the chatbot is called "Chatbot"; the name goes in last,
-  // with a function replacer, so that nothing in it is read as a placeholder
-  // or as a "$" pattern
+  // function replacers: a "$" or a placeholder in the name or time stays plain text
   const ariaLabel = Translate({
     label: isChatbot
       ? timeMessage
@@ -136,7 +134,7 @@ export function SingleMessage({
       ? "youSendMessageAt"
       : "youSendMessage",
   })
-    .replace("{time}", timeMessage)
+    .replace("{time}", () => timeMessage)
     .replace("{name}", () => nameChatbot || "Chatbot");
 
   return (
