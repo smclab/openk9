@@ -487,6 +487,8 @@ def get_rag_configuration(grpc_host, tenant_id, rag_type):
             "enable_verifier": enable_verifier,
             # no typed field yet: the key comes from the jsonConfig, which the core still sends
             "verify_unanswerable": json_config.get("verify_unanswerable", False),
+            # MCP servers of the tenant (#2797): from the jsonConfig until the core sends a section
+            "mcp_servers": json_config.get("mcp_servers", []),
             "parallel_discovery": parallel_discovery,
             "max_parallel_subtasks": max_parallel_subtasks,
             "enable_intent_detection": enable_intent_detection,

@@ -39,6 +39,10 @@ Sources numbered with markers in the answer, with the contract of agentic-rag-mo
 
 The numbers may have gaps: a delivered source the answer does not use keeps
 its number, as in agentic-rag-module.
+
+The result of an MCP tool is a source too (:func:`deliver_tool`): it has no document id, but a
+``tool_key`` (server, tool and arguments), and the client gets its title only, like a source of
+an anonymous history.
 """
 
 import re
@@ -137,6 +141,25 @@ def deliver(deps: AgenticDeps, document_id: str, text: str) -> int:
     return ordinal
 
 
+def deliver_tool(deps: AgenticDeps, tool_key: str, title: str, text: str) -> int:
+    """The source number of the result of an MCP tool: the one of the same call (tool and
+    arguments) earlier in the conversation, otherwise the next one. The text is the last result:
+    the data may have changed, and the Verifier checks the answer on what the model read."""
+    for ordinal, source in deps.sources.items():
+        if source.get("tool_key") == tool_key:
+            source["text"] = text
+            return ordinal
+    ordinal = max(deps.sources, default=0) + 1
+    deps.sources[ordinal] = {
+        "document_id": None,
+        "tool_key": tool_key,
+        "title": title,
+        "url": None,
+        "text": text,
+    }
+    return ordinal
+
+
 def delivered_text(deps: AgenticDeps, document_id: str) -> str:
     """The text delivered to the orchestrator for a document, as :func:`deliver` kept it."""
     for source in deps.sources.values():
@@ -159,30 +182,35 @@ def restore(deps: AgenticDeps, saved) -> None:
             ordinal = int(entry["ordinal"])
         except (KeyError, TypeError, ValueError):
             continue
-        deps.sources.setdefault(
-            ordinal,
-            {
-                "document_id": entry.get("document_id"),
-                "title": entry.get("title"),
-                "url": entry.get("url"),
-                "text": entry.get("text"),
-            },
-        )
+        source = {
+            "document_id": entry.get("document_id"),
+            "title": entry.get("title"),
+            "url": entry.get("url"),
+            "text": entry.get("text"),
+        }
+        if entry.get("tool_key"):
+            source["tool_key"] = entry["tool_key"]
+        deps.sources.setdefault(ordinal, source)
 
 
 def sources(deps: AgenticDeps) -> list[dict]:
     """The source list of the conversation in the order of the numbers: what the turn saves,
-    with the delivered text, which the Verifier of a later turn reads for a source it cites."""
-    return [
-        {
+    with the delivered text, which the Verifier of a later turn reads for a source it cites, and
+    the ``tool_key`` of the result of a tool."""
+    saved = []
+    for ordinal in sorted(deps.sources):
+        source = deps.sources[ordinal]
+        entry = {
             "ordinal": ordinal,
-            "document_id": deps.sources[ordinal]["document_id"],
-            "title": deps.sources[ordinal]["title"],
-            "url": deps.sources[ordinal]["url"],
-            "text": deps.sources[ordinal].get("text"),
+            "document_id": source["document_id"],
+            "title": source["title"],
+            "url": source["url"],
+            "text": source.get("text"),
         }
-        for ordinal in sorted(deps.sources)
-    ]
+        if source.get("tool_key"):
+            entry["tool_key"] = source["tool_key"]
+        saved.append(entry)
+    return saved
 
 
 def _normalize(text: str) -> str:

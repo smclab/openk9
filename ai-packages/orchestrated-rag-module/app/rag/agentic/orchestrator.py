@@ -36,7 +36,7 @@ llm_response`` di agentic-rag-module.
 import asyncio
 from contextlib import asynccontextmanager
 from dataclasses import replace
-from typing import Optional
+from typing import Optional, Sequence
 
 from pydantic import TypeAdapter, ValidationError
 from pydantic_ai import Agent, ModelRetry, RunContext, TextOutput
@@ -45,7 +45,7 @@ from pydantic_ai.messages import FinalResultEvent, ModelRequest, ToolReturnPart
 from pydantic_ai.usage import RunUsage, UsageLimits
 from pydantic_core import to_json
 
-from app.rag.agentic import citations, discovery, retrieval, verifier
+from app.rag.agentic import citations, discovery, mcp_tools, retrieval, verifier
 from app.rag.agentic.contracts import (
     DeliveredSource,
     DiscoveryResult,
@@ -199,7 +199,8 @@ def build_usage_limits(rag_configuration: dict) -> UsageLimits:
     - deleghe: al massimo :data:`MAX_DISCOVERIES_PER_TURN`, anche in parallelo, ognuna con fino a
       ``discovery.MAX_RETRIEVER_CALLS`` ricerche piu' una selezione (condividono ``ctx.usage``
       con l'orchestratore), e un giro dell'orchestratore per delega;
-    - la risposta finale, con le sue riprove (:func:`orchestrator_retries`).
+    - la risposta finale, con le sue riprove (:func:`orchestrator_retries`);
+    - un giro per ogni chiamata ai tool MCP, fino al tetto di ogni server (#2797).
 
     Il Verifier gira fuori dalla run e non conta. Il limite si passa sempre, anche senza
     ``max_iterations``: senza, PydanticAI ne applica uno suo (50 richieste) che non dipende da
@@ -207,7 +208,8 @@ def build_usage_limits(rag_configuration: dict) -> UsageLimits:
     """
     per_delegation = discovery.MAX_RETRIEVER_CALLS + 1 + 1  # ricerche + selezione + giro
     answers = orchestrator_retries(rag_configuration) + 1
-    return UsageLimits(request_limit=MAX_DISCOVERIES_PER_TURN * per_delegation + answers)
+    tools = mcp_tools.extra_requests(rag_configuration)
+    return UsageLimits(request_limit=MAX_DISCOVERIES_PER_TURN * per_delegation + answers + tools)
 
 
 def _serialize_discovery(outcome, deps: AgenticDeps) -> str:
@@ -239,10 +241,12 @@ def _build_system_prompt(
     parallel_discovery: bool = False,
     retrieve_citations: bool = False,
     tenant_prompt: Optional[str] = None,
+    mcp: bool = False,
 ) -> str:
     """System prompt dell'orchestratore. Con ``bypass_rag`` non ci sono tool, quindi il prompt di
     default (che istruisce a chiamare ``discover``) non va usato; ``prompt_no_rag`` ha gia' le
-    istruzioni del tenant. Altrimenti ``tenant_prompt`` si aggiunge in coda."""
+    istruzioni del tenant. Altrimenti ``tenant_prompt`` si aggiunge in coda; con ``mcp`` prima
+    le istruzioni dei tool MCP."""
     if bypass_rag:
         return (prompt_no_rag or DEFAULT_BYPASS_RAG_PROMPT) + BYPASS_RAG_OUTPUT_ADDENDUM
     prompt = ORCHESTRATOR_PROMPT_TEMPLATE.format(
@@ -253,6 +257,7 @@ def _build_system_prompt(
     return (
         prompt
         + citations.instructions(retrieve_citations)
+        + (mcp_tools.MCP_INSTRUCTION if mcp else "")
         + discovery.tenant_instructions(tenant_prompt)
     )
 
@@ -317,6 +322,7 @@ def build_orchestrator(
     prompt_no_rag: Optional[str] = None,
     retrieve_citations: bool = False,
     tenant_prompt: Optional[str] = None,
+    toolsets: Sequence = (),
 ) -> Agent:
     """Crea l'Agent orchestratore con il tool di delega ``discover``. ``retries`` limita i
     tentativi di un output non valido, oltre a ``UsageLimits``.
@@ -336,6 +342,9 @@ def build_orchestrator(
     istruirebbe il modello a chiamare un tool inesistente. Il Verifier, che gira dopo la risposta,
     resta spento (:func:`verifier_enabled`): giudica il grounding sui documenti consegnati, che
     senza retrieval non ci sono, quindi boccerebbe sempre.
+
+    ``toolsets`` sono i tool dei server MCP del tenant (:func:`mcp_tools.toolsets`), accanto a
+    ``discover``; con ``bypass_rag`` non ce ne sono.
     """
     structured = MarkedOrchestratorOutput if retrieve_citations else OrchestratorOutput
     agent = Agent(
@@ -352,7 +361,9 @@ def build_orchestrator(
             parallel_discovery=parallel_discovery,
             retrieve_citations=retrieve_citations,
             tenant_prompt=tenant_prompt,
+            mcp=bool(toolsets) and not bypass_rag,
         ),
+        toolsets=[] if bypass_rag else list(toolsets),
         retries=retries,
         model_settings=ORCHESTRATOR_SETTINGS,
     )
@@ -624,6 +635,7 @@ def _orchestrator_for(deps: AgenticDeps, model=None) -> Agent:
         prompt_no_rag=cfg.get("prompt_no_rag"),
         retrieve_citations=bool(deps.llm_configuration.get("retrieve_citations")),
         tenant_prompt=cfg.get("orchestrator_prompt"),
+        toolsets=mcp_tools.toolsets(deps),
     )
 
 
@@ -639,6 +651,7 @@ def _count_prompt_tokens(deps: AgenticDeps, question: str, message_history) -> N
         parallel_discovery=bool(cfg.get("parallel_discovery")),
         retrieve_citations=bool(deps.llm_configuration.get("retrieve_citations")),
         tenant_prompt=cfg.get("orchestrator_prompt"),
+        mcp=bool(mcp_tools.servers(cfg)),
     )
     chars = len(instructions) + len(question or "") + len(to_json(message_history or []))
     deps.prompt_tokens = chars / retrieval.TOKEN_SIZE

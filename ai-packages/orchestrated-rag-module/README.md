@@ -117,6 +117,7 @@ Fields of this module:
 | `enable_intent_detection` | `false` | Detect the domains of the question among the domains of the tenant and filter the searches on them; skipped anyway for a tenant without domains, without domain documents or with `enable_real_time_evaluation` |
 | `orchestrator_prompt`   | none    | Instructions of the tenant added after the default prompt of the orchestrator; not used with `bypass_rag`, where the prompt comes from `prompt_no_rag` |
 | `discovery_prompt`      | none    | Instructions of the tenant added after the default prompt of every Discovery |
+| `mcp_servers`           | none    | MCP servers whose tools the orchestrator can call next to `discover`: see [Tools of MCP servers](#tools-of-mcp-servers) |
 
 Fields shared with `agentic-rag-module`, with the same meaning: `bypass_rag`
 and `prompt_no_rag`, `chunk_window`, `range_values`, `metadata`,
@@ -143,6 +144,55 @@ added to the default prompts, which carry the rules on searching and citing.
 Do not copy it: move into `orchestrator_prompt` only the instructions of the
 tenant on the answer (tone, language, constraints), and into
 `discovery_prompt` only those on the search.
+
+### Tools of MCP servers
+
+With `mcp_servers` in the `jsonConfig` the orchestrator can read live data
+from external systems through the tools of their MCP servers (Streamable HTTP
+transport only):
+
+```json
+"mcp_servers": [
+  {
+    "name": "hr",
+    "url": "https://hr.example.com/mcp",
+    "headers": {"Authorization": "env:MCP_TOKEN_HR"},
+    "tools": ["get_leave_balance"],
+    "max_calls_per_turn": 3,
+    "timeout_seconds": 10
+  }
+]
+```
+
+| Field | Default | Effect |
+|-------|---------|--------|
+| `name` | required | Letters and digits, at most 20; the tools reach the model as `mcp_<name>_<tool>` |
+| `url` | required | Endpoint of the server |
+| `headers` | none | Headers of every request; a value `env:VAR` is read from the environment variable `VAR` of the module, so that the credentials stay out of the configuration. A variable that is not set drops its header, with a warning |
+| `tools` | required | The tools of the server the orchestrator sees: the others are not offered |
+| `max_calls_per_turn` | `3` | Calls to the tools of the server in a turn, between 1 and 10; each adds one request to the request limit of the orchestrator |
+| `timeout_seconds` | `10` | Time for the connection and for each call, up to 300: a server that runs its own agents, such as a text-to-SQL pipeline, needs more than the default |
+
+- Every request carries the identity of the user: `X-OpenK9-Tenant` and
+  `X-OpenK9-User` (empty for an anonymous user). The configuration cannot
+  override them. The server decides which data the user may read.
+- Every result is a numbered source, like a document: `Source [n] —
+  tool(arguments) (server)` and its text, which the answer cites with `[n]`
+  and the Verifier reads. The text is saved with the chat in the source list
+  and left out of the saved history, like the text of the documents. On the
+  `DOCUMENT` event the source has a title and no document id. The same call
+  (tool and arguments) keeps its number in the conversation, with the text of
+  its last result.
+- A server that cannot be reached at the start of the turn still offers its
+  allowed tools, and their calls answer that the data is not available, as a
+  call that fails or exceeds the time does: the answer says that the data is
+  not available rather than that it was not found. An error of the tool, such
+  as an argument it does not accept, reaches the model as it is.
+- With `bypass_rag` the orchestrator has no tools, MCP ones included.
+- The calls are traced like the other tools, in the span of the orchestrator.
+
+The configuration is read from the `jsonConfig` until the core sends it in a
+section of its own.
 
 ## Configuration
 
@@ -180,6 +230,9 @@ DEPENDENCIES_LOGGING_LEVEL=INFO
 
 # Security
 OPENK9_ACL_HEADER=OPENK9_ACL
+
+# Credentials of the MCP servers, named by the env: values of mcp_servers
+MCP_TOKEN_HR=Bearer token_of_the_hr_server
 ```
 
 ### Headers

@@ -89,6 +89,8 @@ class AgenticDeps:
     sources: dict = field(default_factory=dict)
     #: sotto-domande delegate al Discovery in questo turno (tetto: ``MAX_DISCOVERIES_PER_TURN``)
     discoveries_run: int = 0
+    #: chiamate ai tool MCP fatte in questo turno, per server (tetto: ``max_calls_per_turn``)
+    mcp_calls: dict = field(default_factory=dict)
     #: ricerche del retriever fatte in questo turno (testo normalizzato e filtri): una ricerca
     #: identica non si riesegue
     searches_done: set = field(default_factory=set)

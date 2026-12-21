@@ -138,9 +138,17 @@ def serialize_context(used_document_refs: list[DocumentRef]) -> list[dict]:
 #: Tools whose results carry the text of the sources.
 SEARCH_TOOLS = ("discover", "discover_many")
 
+#: Prefix of the MCP tools (``mcp_tools.PREFIX``): their results are sources too.
+MCP_PREFIX = "mcp_"
+
 #: What a search result of the saved history says in place of the text of its sources.
 TEXT_LEFT_OUT = (
     "The text of these sources is left out of the history: call `discover` again if you need it."
+)
+
+#: What the result of an MCP tool says in the saved history in place of its text.
+TOOL_TEXT_LEFT_OUT = (
+    "The text of this result is left out of the history: call the tool again if you need it."
 )
 
 
@@ -149,7 +157,7 @@ TEXT_LEFT_OUT = (
 KEPT_LINES = re.compile(r"^(Source \[\d+\]|Sub-question: |Not searched:$|- |unanswerable: )")
 
 
-def _compressed(result):
+def _compressed(result, note: str = TEXT_LEFT_OUT):
     """A ``discover`` result with number and title of its sources, without their text; in a
     ``discover_many`` result, every sub-result. A result without documents stays as it is.
 
@@ -159,7 +167,7 @@ def _compressed(result):
         if not any(line.startswith("Source [") for line in result.splitlines()):
             return result
         kept = [line for line in result.splitlines() if KEPT_LINES.match(line)]
-        return "\n".join([*kept, TEXT_LEFT_OUT])
+        return "\n".join([*kept, note])
     if not isinstance(result, dict):
         return result
     if "subtasks" in result:
@@ -179,9 +187,10 @@ def serialize_messages(message_history) -> list:
     The instructions of the requests are left out: an agent sends only its own, never those of
     the past turns, so saved they would only repeat the prompt in every request of every turn.
 
-    The search results keep only number and title of their sources: a follow-up would read again
-    the text of every document of every earlier turn, and the cost of the chat would grow with
-    the square of the turns. The text stays in the source list of the conversation, saved apart.
+    The search results keep only number and title of their sources, and so do the results of the
+    MCP tools: a follow-up would read again the text of every document of every earlier turn, and
+    the cost of the chat would grow with the square of the turns. The text stays in the source
+    list of the conversation, saved apart.
     """
     from dataclasses import replace
 
@@ -195,8 +204,13 @@ def serialize_messages(message_history) -> list:
     serialized = to_jsonable_python(messages)
     for message in serialized:
         for part in message.get("parts") or []:
-            if part.get("part_kind") == "tool-return" and part.get("tool_name") in SEARCH_TOOLS:
+            if part.get("part_kind") != "tool-return":
+                continue
+            name = part.get("tool_name") or ""
+            if name in SEARCH_TOOLS:
                 part["content"] = _compressed(part.get("content"))
+            elif name.startswith(MCP_PREFIX):
+                part["content"] = _compressed(part.get("content"), TOOL_TEXT_LEFT_OUT)
     return serialized
 
 

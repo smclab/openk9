@@ -66,6 +66,7 @@ FULL_JSON_CONFIG = {
     "max_iterations": 2,
     "enable_verifier": True,
     "verify_unanswerable": True,
+    "mcp_servers": [{"name": "hr", "url": "http://hr/mcp", "tools": ["get_balance"]}],
     "parallel_discovery": True,
     "max_parallel_subtasks": 4,
     "enable_intent_detection": False,
@@ -166,6 +167,7 @@ def test_every_field_and_json_key_reaches_its_output_key():
         "max_iterations": 2,
         "enable_verifier": True,
         "verify_unanswerable": True,
+        "mcp_servers": [{"name": "hr", "url": "http://hr/mcp", "tools": ["get_balance"]}],
         "parallel_discovery": True,
         "max_parallel_subtasks": 4,
         "enable_intent_detection": False,
@@ -229,6 +231,7 @@ def test_an_empty_json_config_yields_the_defaults():
         "max_iterations": None,
         "enable_verifier": False,
         "verify_unanswerable": False,
+        "mcp_servers": [],
         "parallel_discovery": False,
         # no default here: resolve_max_parallel_subtasks applies 3
         "max_parallel_subtasks": None,

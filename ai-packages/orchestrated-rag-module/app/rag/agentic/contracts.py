@@ -138,6 +138,20 @@ class DeliveredSource(BaseModel):
         return f"{_heading(f'Source [{self.source}]', self.title, self.domain)}\n{self.content}"
 
 
+class ToolSource(BaseModel):
+    """Il risultato di un tool MCP come lo legge l'orchestratore: una fonte numerata come un
+    documento, con il titolo composto dal codice (tool e argomenti) e il server al posto del
+    dominio."""
+
+    source: int
+    title: str
+    server: str
+    content: str
+
+    def render(self) -> str:
+        return f"{_heading(f'Source [{self.source}]', self.title, self.server)}\n{self.content}"
+
+
 class DiscoveryResult(BaseModel):
     """Cio' che l'orchestratore riceve dal Discovery Agent: id + chunk dei doc scelti."""
 
