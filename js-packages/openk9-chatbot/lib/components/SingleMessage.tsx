@@ -32,7 +32,7 @@ type Theme = "light" | "dark";
 type LinkedSource = Source & { url: string };
 
 function hasUrl(source: Source): source is LinkedSource {
-  return Boolean(source.url);
+  return typeof source.url === "string" && source.url.trim() !== "";
 }
 
 /** how the sources under an answer look */
