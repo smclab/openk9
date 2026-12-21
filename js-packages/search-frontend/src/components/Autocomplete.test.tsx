@@ -128,9 +128,10 @@ describe("Autocomplete", () => {
     const labelOf = (item: HTMLElement) =>
       item.querySelector<HTMLElement>(LABEL_SELECTOR) as HTMLElement;
 
-    expect(getComputedStyle(items[0]).color).not.toBe(
-      getComputedStyle(items[1]).color,
+    expect(getComputedStyle(items[0]).color).toContain(
+      "--openk9-embeddable-search--primary-color",
     );
+    expect(getComputedStyle(items[1]).color).not.toContain("primary-color");
     expect(getComputedStyle(textOf(items[0])).textDecoration).toBe("underline");
     expect(getComputedStyle(labelOf(items[0])).textDecoration).not.toBe(
       "underline",

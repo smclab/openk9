@@ -107,15 +107,12 @@ export default function Autocomplete({
             font-size: 1rem;
             color: #222;
             background: transparent;
-            transition:
-              background 0.15s,
-              color 0.15s;
+            transition: color 0.15s;
             border-bottom: 1px solid #f3f3f3;
             &:last-child {
               border-bottom: none;
             }
-            /* hovering highlights through onMouseEnter: no :hover, or the
-               item under the mouse would stay lit while the arrows move on */
+            /* no :hover: onMouseEnter moves the highlight, so only one item is lit */
             &.openk9--autocomplete-suggestion-item-highlighted {
               color: var(--openk9-embeddable-search--primary-color, #c22525);
             }
