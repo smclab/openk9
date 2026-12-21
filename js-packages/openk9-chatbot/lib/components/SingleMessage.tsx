@@ -24,7 +24,7 @@ type Source = { score?: string; title?: string; url?: string };
 type LinkedSource = Source & { url: string };
 
 function hasUrl(source: Source): source is LinkedSource {
-  return Boolean(source.url);
+  return typeof source.url === "string" && source.url.trim() !== "";
 }
 
 export function SingleMessage({
