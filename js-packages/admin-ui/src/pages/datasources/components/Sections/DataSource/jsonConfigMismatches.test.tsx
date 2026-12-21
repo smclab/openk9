@@ -101,7 +101,7 @@ describe("findJsonConfigMismatches", () => {
 
   test("reports the multiselect values the form drops", () => {
     expect(mismatchesFor({ ...matching, formats: ["pdf", "xls"] })).toEqual([
-      { kind: "invalidOption", key: "formats", value: ["xls"], options: ["pdf", "doc"] },
+      { kind: "droppedOptions", key: "formats", value: ["xls"], options: ["pdf", "doc"] },
     ]);
   });
 

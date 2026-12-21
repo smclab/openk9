@@ -68,7 +68,7 @@ describe("JsonConfigMismatchAlert", () => {
     expect(screen.getByRole("status")).toHaveTextContent("title-info");
     expect(screen.getByRole("status").className).toMatch(/Info/);
     fireEvent.click(screen.getByRole("button", { name: "show-details" }));
-    expect(screen.getByText("missing-title")).toBeVisible();
+    expect(screen.queryByText("missing-title")).not.toBeInTheDocument();
     expect(screen.getByText("color")).toBeVisible();
     expect(screen.queryByText("save-note")).not.toBeInTheDocument();
   });

@@ -40,6 +40,11 @@ function MismatchRow({ mismatch }: { mismatch: JsonConfigMismatch }) {
           value: formatValue(mismatch.value),
           options: mismatch.options.map(formatValue).join(", "),
         });
+      case "droppedOptions":
+        return t(`${PREFIX}.dropped-options`, {
+          value: formatValue(mismatch.value),
+          options: mismatch.options.map(formatValue).join(", "),
+        });
       case "wrongType":
         return t(`${PREFIX}.wrong-type`, {
           value: formatValue(mismatch.value),
@@ -132,8 +137,8 @@ export function JsonConfigMismatchAlert({
       </AlertTitle>
       <Typography variant="body2">
         {hasDifferences
-          ? t(`${PREFIX}.summary-warning`, { count: differences.length })
-          : t(`${PREFIX}.summary-info`, { count: missing.length })}
+          ? t(`${PREFIX}.summary-warning`, { total: differences.length })
+          : t(`${PREFIX}.summary-info`, { total: missing.length })}
       </Typography>
       <Collapse in={open} id={detailsId}>
         <Box sx={{ marginTop: "8px" }}>
@@ -146,9 +151,11 @@ export function JsonConfigMismatchAlert({
           )}
           {missing.length > 0 && (
             <>
-              <Typography variant="subtitle2" sx={{ marginTop: hasDifferences ? "12px" : 0 }}>
-                {t(`${PREFIX}.missing-title`)}
-              </Typography>
+              {hasDifferences && (
+                <Typography variant="subtitle2" sx={{ marginTop: "12px" }}>
+                  {t(`${PREFIX}.missing-title`)}
+                </Typography>
+              )}
               <Box component="ul" sx={{ margin: 0, paddingLeft: "20px" }}>
                 {missing.map((mismatch, index) => (
                   <MismatchRow key={index} mismatch={mismatch} />

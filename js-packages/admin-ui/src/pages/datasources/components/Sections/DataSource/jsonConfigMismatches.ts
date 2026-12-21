@@ -31,12 +31,13 @@ export type JsonConfigMismatch =
   | { kind: "invalidJson" }
   | { kind: "unknownKey"; key: string; value: unknown }
   | { kind: "invalidOption"; key: string; value: unknown; options: unknown[] }
+  | { kind: "droppedOptions"; key: string; value: unknown[]; options: unknown[] }
   | { kind: "wrongType"; key: string; value: unknown; found: JsonType; expected: JsonType }
   /** A template field the form skips: its saved value, when there is one, is lost on the next edit. */
   | { kind: "unsupportedField"; key: string; reason: "type" | "label"; type: string; value?: unknown }
   | { kind: "missingField"; key: string; defaultValue: ReturnType<typeof getDefaultValue> };
 
-export function jsonTypeOf(value: unknown): JsonType {
+function jsonTypeOf(value: unknown): JsonType {
   if (value === null) return "null";
   if (Array.isArray(value)) return "list";
   if (typeof value === "object") return "object";
@@ -98,7 +99,7 @@ function fieldMismatch(field: Field, value: unknown): JsonConfigMismatch | null 
   }
   if (field.type === "multiselect" && options.length > 0 && Array.isArray(value)) {
     const dropped = value.filter((item) => !options.some((option) => option === item));
-    return dropped.length > 0 ? { kind: "invalidOption", key, value: dropped, options } : null;
+    return dropped.length > 0 ? { kind: "droppedOptions", key, value: dropped, options } : null;
   }
   return null;
 }
