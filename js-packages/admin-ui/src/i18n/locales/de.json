@@ -684,6 +684,8 @@
       "reindexing": "Neuindizierung",
       "scheduling": "Zeitplanung",
       "scheduling-modal-description": "Zeitpläne aktivieren oder deaktivieren. Die Cron-Ausdrücke bleiben unverändert.",
+      "scheduling-modal-title": "Zeitplanung: {{name}}",
+      "scheduling-modal-max-purge-age": "Max. Alter für Bereinigung: {{value}}",
       "purging": "Bereinigung",
       "json": "JSON",
       "data-index": "Datenindex",

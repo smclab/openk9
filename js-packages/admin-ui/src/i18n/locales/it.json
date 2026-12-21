@@ -684,6 +684,8 @@
       "reindexing": "Reindicizzazione",
       "scheduling": "Pianificazione",
       "scheduling-modal-description": "Attiva o disattiva le pianificazioni. Le espressioni cron restano invariate.",
+      "scheduling-modal-title": "Pianificazione: {{name}}",
+      "scheduling-modal-max-purge-age": "Età massima per la pulizia: {{value}}",
       "purging": "Pulizia",
       "json": "Json",
       "data-index": "Indice dati",

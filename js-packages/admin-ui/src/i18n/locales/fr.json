@@ -684,6 +684,8 @@
       "reindexing": "Réindexation",
       "scheduling": "Planification",
       "scheduling-modal-description": "Activez ou désactivez les planifications. Les expressions cron restent inchangées.",
+      "scheduling-modal-title": "Planification : {{name}}",
+      "scheduling-modal-max-purge-age": "Âge max pour la purge : {{value}}",
       "purging": "Purge",
       "json": "Json",
       "data-index": "Index de données",

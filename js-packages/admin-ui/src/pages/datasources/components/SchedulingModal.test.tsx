@@ -19,7 +19,12 @@ import React from "react";
 import { describe, expect, test, vi } from "vitest";
 import { SchedulingDatasource, SchedulingModal } from "./SchedulingModal";
 
-vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
+vi.mock("react-i18next", () => ({
+  useTranslation: () => ({
+    t: (key: string, options?: Record<string, unknown>) =>
+      options ? `${key} ${Object.values(options).join(" ")}` : key,
+  }),
+}));
 
 const datasource: SchedulingDatasource = {
   id: "7",
@@ -52,7 +57,7 @@ describe("SchedulingModal", () => {
     expect(screen.getByText("0 */30 * ? * * *")).toBeInTheDocument();
     expect(screen.getByText("0 0 1 * * ?")).toBeInTheDocument();
     expect(screen.getByText("0 0 2 * * ?")).toBeInTheDocument();
-    expect(screen.getByText("pages.datasources.cron.max-purge-age: 2d")).toBeInTheDocument();
+    expect(screen.getByText("pages.datasources.scheduling-modal-max-purge-age 2d")).toBeInTheDocument();
   });
 
   test("keeps Save disabled until a flag changes", () => {
@@ -77,7 +82,7 @@ describe("SchedulingModal", () => {
   test("names the dialog after the datasource", () => {
     renderModal();
 
-    expect(screen.getByRole("dialog", { name: "pages.datasources.scheduling: web" })).toBeInTheDocument();
+    expect(screen.getByRole("dialog", { name: "pages.datasources.scheduling-modal-title web" })).toBeInTheDocument();
   });
 
   test("cannot be closed or changed while saving", () => {

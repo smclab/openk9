@@ -684,6 +684,8 @@
       "reindexing": "Reindexing",
       "scheduling": "Scheduling",
       "scheduling-modal-description": "Turn the schedules on or off. The cron expressions stay as they are.",
+      "scheduling-modal-title": "Scheduling: {{name}}",
+      "scheduling-modal-max-purge-age": "Max Purge Age: {{value}}",
       "purging": "Purging",
       "json": "Json",
       "data-index": "Data Index",

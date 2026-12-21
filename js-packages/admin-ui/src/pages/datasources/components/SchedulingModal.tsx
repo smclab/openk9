@@ -42,7 +42,7 @@ export type SchedulingDatasource = Pick<
 
 type SchedulingFlags = { schedulable: boolean; reindexable: boolean; purgeable: boolean };
 
-export type SchedulingChanges = Partial<SchedulingFlags>;
+type SchedulingChanges = Partial<SchedulingFlags>;
 
 type SchedulingModalProps = {
   datasource: SchedulingDatasource;
@@ -50,8 +50,6 @@ type SchedulingModalProps = {
   onSave(changes: SchedulingChanges): void;
   onClose(): void;
 };
-
-const flagKeys = ["schedulable", "reindexable", "purgeable"] as const;
 
 export function SchedulingModal({ datasource, saving, onSave, onClose }: SchedulingModalProps) {
   const { t } = useTranslation();
@@ -63,24 +61,22 @@ export function SchedulingModal({ datasource, saving, onSave, onClose }: Schedul
   };
   const [flags, setFlags] = React.useState(initial);
 
-  const changes: SchedulingChanges = {};
-  for (const key of flagKeys) {
-    if (flags[key] !== initial[key]) changes[key] = flags[key];
-  }
-  const hasChanges = Object.keys(changes).length > 0;
-
-  const switches: ReadonlyArray<{ key: keyof SchedulingFlags; label: string; details: string[] }> = [
-    { key: "schedulable", label: t("pages.datasources.scheduling"), details: [datasource.scheduling ?? "-"] },
-    { key: "reindexable", label: t("pages.datasources.reindexing"), details: [datasource.reindexing ?? "-"] },
+  const switches: ReadonlyArray<{ key: keyof SchedulingFlags; label: string; cron: string; note?: string }> = [
+    { key: "schedulable", label: t("pages.datasources.scheduling"), cron: datasource.scheduling ?? "-" },
+    { key: "reindexable", label: t("pages.datasources.reindexing"), cron: datasource.reindexing ?? "-" },
     {
       key: "purgeable",
       label: t("pages.datasources.purging"),
-      details: [
-        datasource.purging ?? "-",
-        `${t("pages.datasources.cron.max-purge-age")}: ${datasource.purgeMaxAge ?? "-"}`,
-      ],
+      cron: datasource.purging ?? "-",
+      note: t("pages.datasources.scheduling-modal-max-purge-age", { value: datasource.purgeMaxAge ?? "-" }),
     },
   ];
+
+  const changes: SchedulingChanges = {};
+  for (const { key } of switches) {
+    if (flags[key] !== initial[key]) changes[key] = flags[key];
+  }
+  const hasChanges = Object.keys(changes).length > 0;
 
   const titleId = React.useId();
   const descriptionId = React.useId();
@@ -114,7 +110,7 @@ export function SchedulingModal({ datasource, saving, onSave, onClose }: Schedul
         }}
       >
         <Typography id={titleId} variant="h6" sx={{ color: "white", fontWeight: "bold", fontSize: "1.25rem" }}>
-          {t("pages.datasources.scheduling")}: {datasource.name}
+          {t("pages.datasources.scheduling-modal-title", { name: datasource.name })}
         </Typography>
         <IconButton onClick={close} disabled={saving} aria-label={t("common.close")}>
           <CloseIcon sx={{ fill: "white" }} />
@@ -124,7 +120,7 @@ export function SchedulingModal({ datasource, saving, onSave, onClose }: Schedul
         <Typography id={descriptionId} variant="body1" sx={{ mb: 2 }}>
           {t("pages.datasources.scheduling-modal-description")}
         </Typography>
-        {switches.map(({ key, label, details }) => (
+        {switches.map(({ key, label, cron, note }) => (
           <Box key={key}>
             <InputBooleanSimple
               keyofF={label}
@@ -133,16 +129,14 @@ export function SchedulingModal({ datasource, saving, onSave, onClose }: Schedul
               disabled={saving}
               onChange={(_event, checked) => setFlags((current) => ({ ...current, [key]: checked }))}
             />
-            {details.map((detail) => (
-              <Typography
-                key={detail}
-                variant="body2"
-                color="text.secondary"
-                sx={{ fontFamily: "monospace", mt: -1.5, mb: 2 }}
-              >
-                {detail}
+            <Typography variant="body2" color="text.secondary" sx={{ fontFamily: "monospace", mt: -1.5, mb: 2 }}>
+              {cron}
+            </Typography>
+            {note && (
+              <Typography variant="body2" color="text.secondary" sx={{ mt: -1.5, mb: 2 }}>
+                {note}
               </Typography>
-            ))}
+            )}
           </Box>
         ))}
       </DialogContent>
