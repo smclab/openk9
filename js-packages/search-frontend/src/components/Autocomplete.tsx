@@ -98,24 +98,32 @@ export default function Autocomplete({
               : ""
           }`}
           css={css`
-            padding: var(--openk9-embeddable-search--spacing-md, 12px) var(--openk9-embeddable-search--spacing-xl, 20px);
+            padding: var(--openk9-embeddable-search--spacing-md, 12px)
+              var(--openk9-embeddable-search--spacing-xl, 20px);
             display: flex;
             align-items: center;
             gap: var(--openk9-embeddable-search--spacing-sm, 8px);
             cursor: pointer;
             font-size: 1rem;
             color: #222;
-            background: "transparent"};
-            transition: background 0.15s, color 0.15s;
+            background: transparent;
+            transition:
+              background 0.15s,
+              color 0.15s;
             border-bottom: 1px solid #f3f3f3;
             &:last-child {
               border-bottom: none;
             }
-       .openk9--autocomplete-suggestion-item:hover,
-        .openk9--autocomplete-suggestion-item.openk9--autocomplete-suggestion-item-highlighted {
-          color: var(--openk9-embeddable-search--primary-color, #c22525);
-          text-decoration: underline;
-        }
+            /* hovering highlights through onMouseEnter: no :hover, or the
+               item under the mouse would stay lit while the arrows move on */
+            &.openk9--autocomplete-suggestion-item-highlighted {
+              color: var(--openk9-embeddable-search--primary-color, #c22525);
+            }
+            /* only the text: the field label keeps its look */
+            &.openk9--autocomplete-suggestion-item-highlighted
+              .openk9--autocomplete-suggestion-text {
+              text-decoration: underline;
+            }
             @media (max-width: 600px) {
               white-space: nowrap;
               overflow: hidden;
@@ -132,6 +140,7 @@ export default function Autocomplete({
           onMouseEnter={() => setHighlightIndex(index)}
         >
           <span
+            className="openk9--autocomplete-suggestion-text"
             css={css`
               min-width: 0;
               overflow: hidden;

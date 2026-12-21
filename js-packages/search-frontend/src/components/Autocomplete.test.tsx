@@ -115,4 +115,28 @@ describe("Autocomplete", () => {
     expect(items[0].classList.contains(highlighted)).toBe(false);
     expect(items[1].classList.contains(highlighted)).toBe(true);
   });
+
+  test("la voce evidenziata ha il colore primario e il testo sottolineato, la label no", () => {
+    const { items } = renderAutocomplete(
+      [
+        { autocomplete: "Eventi in città", labelDocType: "evento" },
+        { autocomplete: "Notizie dal Comune", labelDocType: "notizia" },
+      ],
+      0,
+    );
+    const textOf = (item: HTMLElement) => item.firstElementChild as HTMLElement;
+    const labelOf = (item: HTMLElement) =>
+      item.querySelector<HTMLElement>(LABEL_SELECTOR) as HTMLElement;
+
+    expect(getComputedStyle(items[0]).color).not.toBe(
+      getComputedStyle(items[1]).color,
+    );
+    expect(getComputedStyle(textOf(items[0])).textDecoration).toBe("underline");
+    expect(getComputedStyle(labelOf(items[0])).textDecoration).not.toBe(
+      "underline",
+    );
+    expect(getComputedStyle(textOf(items[1])).textDecoration).not.toBe(
+      "underline",
+    );
+  });
 });
