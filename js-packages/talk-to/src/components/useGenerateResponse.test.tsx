@@ -65,7 +65,8 @@ function sentSearchQuery(): Record<string, unknown> {
 	return mockGenerateResponse.mock.calls[0][0].searchQuery;
 }
 
-function createSSEResponse(events: Array<Record<string, unknown>>) {
+// `closed`, when given, keeps the stream open after the events until it resolves.
+function createSSEResponse(events: Array<Record<string, unknown>>, closed?: Promise<void>) {
 	const encoder = new TextEncoder();
 	const lines = events.map((event) => `data: ${JSON.stringify(event)}\n`);
 	let index = 0;
@@ -77,6 +78,7 @@ function createSSEResponse(events: Array<Record<string, unknown>>) {
 					if (index < lines.length) {
 						return { value: encoder.encode(lines[index++]), done: false };
 					}
+					await closed;
 					return { value: undefined, done: true };
 				},
 			}),
@@ -135,22 +137,38 @@ describe("useGenerateResponse", () => {
 	});
 
 	test("STATUS events update the phase shown by the loading indicator", async () => {
+		// the phase is read while the stream is open: once it closes the indicator goes away
+		let closeStream = () => {};
+		const closed = new Promise<void>((resolve) => {
+			closeStream = resolve;
+		});
 		mockGenerateResponse.mockResolvedValue(
-			createSSEResponse([
-				{ type: "STATUS", chunk: "discovering" },
-				{ type: "STATUS", chunk: "generating" },
-			]),
+			createSSEResponse(
+				[
+					{ type: "STATUS", chunk: "discovering" },
+					{ type: "STATUS", chunk: "generating" },
+				],
+				closed,
+			),
 		);
 
 		const { result } = renderHook(() => useGenerateResponse({ initialMessages }));
 
-		await act(async () => {
-			await result.current.generateResponse("normal query", "chat-1");
+		let generating: Promise<boolean> = Promise.resolve(true);
+		act(() => {
+			generating = result.current.generateResponse("normal query", "chat-1");
 		});
 
 		await waitFor(() => {
 			expect(result.current.isLoading?.phase).toBe("generating");
 		});
+
+		await act(async () => {
+			closeStream();
+			await generating;
+		});
+
+		expect(result.current.isLoading).toBeNull();
 	});
 
 	test("START clears the phase together with the loading indicator", async () => {
