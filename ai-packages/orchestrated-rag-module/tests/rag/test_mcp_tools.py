@@ -34,7 +34,7 @@ from mcp.server.fastmcp import Context, FastMCP
 from pydantic_ai.messages import ModelResponse, ToolCallPart, ToolReturnPart
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 
-from app.rag.agentic import citations, mcp_tools, orchestrator, verifier
+from app.rag.agentic import citations, mcp_tools, orchestrator, streaming, verifier
 from app.rag.agentic.deps import AgenticDeps
 from app.rag.agentic.persistence import serialize_messages
 
@@ -237,6 +237,17 @@ def test_an_allowed_tool_answers_as_a_numbered_source_with_the_identity_in_the_h
     assert [(ref.ordinal, ref.title, ref.document_id) for ref in refs] == [
         (1, "get_balance(employee=7)", None)
     ]
+
+
+def test_a_cited_tool_reaches_the_client_also_with_retrieve_citations_off(mcp_url):
+    deps = _deps(_hr(mcp_url))
+    deps.llm_configuration["retrieve_citations"] = False
+    model, _ = _scripted(("mcp_hr_get_balance", {"employee": 7}), message="Hai 12 giorni di ferie.")
+
+    _, refs, _ = _run(deps, model)
+
+    chunks = [json.loads(event)["chunk"] for event in streaming.document_events(refs)]
+    assert chunks == [{"citations": [], "title": "get_balance(employee=7)"}]
 
 
 def test_the_calls_of_a_server_stop_at_its_limit(mcp_url):

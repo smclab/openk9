@@ -136,8 +136,9 @@ def document_events(refs) -> Iterable[str]:
     marks it with, and the quotes taken from it, when there are any."""
     seen = set()
     for ref in refs:
-        # a source without its id (anonymous history) is told apart by its number
-        key = ref.document_id or ref.ordinal
+        # a source without its id (a tool result, an anonymous history) is told apart by its
+        # number, and with retrieve_citations off, which leaves it without one, by its title
+        key = ref.document_id or ref.ordinal or ref.title
         if key is None or key in seen:
             continue
         seen.add(key)
