@@ -38,8 +38,7 @@ const translations: {
     es_ES: "Iniciar una pregunta",
     de_DE: "Starten Sie eine Frage",
   },
-  // whole sentences, with or without the time: the word order differs by
-  // language, so the time cannot just be appended
+  // whole sentences: where the time goes differs by language
   youSendMessage: {
     it_IT: "tu hai mandato un messaggio",
     en_US: "you sent a message",
