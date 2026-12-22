@@ -9,7 +9,7 @@ from datetime import datetime, UTC
 
 from requests import HTTPError, JSONDecodeError
 
-from .util.utility import handle_response_content, HandleResponseContentReturnObject, IngestionHandler
+from .util.utility import handle_response_content, HandleResponseContentReturnObject, IngestionHandler, hash_string
 from .util.base_model import RequestModel, AuthModel, RequestMethod, ExtractedData, PaginationModel
 from .util.log_config import LogConfig
 
@@ -106,6 +106,18 @@ class DataExtraction(threading.Thread):
 			self.ingestion_handler.post_halt(exception=e, end_timestamp=None)
 		return None
 
+	@staticmethod
+	def item_content_id(response_url: str, index: int) -> int:
+		"""
+		Each item of a list is indexed as its own document, so it needs its own contentId:
+		sharing the response's contentId would make every item overwrite the previous one.
+
+		:param response_url: Url of the response the item comes from (includes pagination params)
+		:param index: Position of the item in the response list
+		:return: int: contentId, stable between extractions of the same response
+		"""
+		return hash_string(f"{response_url}#{index}")
+
 	def execute_request(self, request_method: str, request_url: str, request_auth: tuple[str, str] | None, request_item_list: str | None, request_params: Optional[dict] = None) -> tuple[HandleResponseContentReturnObject | None, ExtractedData]:
 		"""
 		Handle request creation, and data handling.
@@ -132,10 +144,10 @@ class DataExtraction(threading.Thread):
 			if item_list and isinstance(item_list, list):
 				if len(item_list) == 0:
 					return None, ExtractedData(url=request_url, count=0, is_clean_finish=False)
-				for item in item_list:
+				for index, item in enumerate(item_list):
 					datasource_payload = data.datasource_payload.copy()
-					datasource_payload['item'] = {item}
-					extracted_data = self.manage_data_payload(extracted_data=extracted_data, raw_content=data.raw_content, content_id=data.content_id, binary=data.binary, datasource_payload=datasource_payload)
+					datasource_payload['item'] = item
+					extracted_data = self.manage_data_payload(extracted_data=extracted_data, raw_content=data.raw_content, content_id=self.item_content_id(request_url, index), binary=data.binary, datasource_payload=datasource_payload)
 				return data, extracted_data
 			else:
 				return None, ExtractedData(url=request_url, count=0, is_clean_finish=False)
@@ -144,10 +156,10 @@ class DataExtraction(threading.Thread):
 			if isinstance(data.dict_item, list):
 				if len(data.dict_item) == 0:
 					return None, ExtractedData(url=request_url, count=0, is_clean_finish=False)
-				for item in data.dict_item:
+				for index, item in enumerate(data.dict_item):
 					datasource_payload = data.datasource_payload.copy()
-					datasource_payload['item'] = {item}
-					extracted_data = self.manage_data_payload(extracted_data=extracted_data, raw_content=data.raw_content, content_id=data.content_id, binary=data.binary, datasource_payload=datasource_payload)
+					datasource_payload['item'] = item
+					extracted_data = self.manage_data_payload(extracted_data=extracted_data, raw_content=data.raw_content, content_id=self.item_content_id(request_url, index), binary=data.binary, datasource_payload=datasource_payload)
 				return data, extracted_data
 			else:
 				return None, ExtractedData(url=request_url, count=0, is_clean_finish=False)
