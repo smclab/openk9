@@ -157,7 +157,16 @@ TOOL_TEXT_LEFT_OUT = (
 KEPT_LINES = re.compile(r"^(Source \[\d+\]|Sub-question: |Not searched:$|- |unanswerable: )")
 
 
-def _compressed(result, note: str = TEXT_LEFT_OUT):
+def _compressed_tool(result):
+    """An MCP tool result with only its heading («Source [n] — tool(…) (server)»), which the code
+    composes: none of its lines, which come from the server, stays. A result that is not a source
+    (data not available, an error of the tool) stays as it is."""
+    if not isinstance(result, str) or not result.startswith("Source ["):
+        return result
+    return "\n".join([result.splitlines()[0], TOOL_TEXT_LEFT_OUT])
+
+
+def _compressed(result):
     """A ``discover`` result with number and title of its sources, without their text; in a
     ``discover_many`` result, every sub-result. A result without documents stays as it is.
 
@@ -167,7 +176,7 @@ def _compressed(result, note: str = TEXT_LEFT_OUT):
         if not any(line.startswith("Source [") for line in result.splitlines()):
             return result
         kept = [line for line in result.splitlines() if KEPT_LINES.match(line)]
-        return "\n".join([*kept, note])
+        return "\n".join([*kept, TEXT_LEFT_OUT])
     if not isinstance(result, dict):
         return result
     if "subtasks" in result:
@@ -210,7 +219,7 @@ def serialize_messages(message_history) -> list:
             if name in SEARCH_TOOLS:
                 part["content"] = _compressed(part.get("content"))
             elif name.startswith(MCP_PREFIX):
-                part["content"] = _compressed(part.get("content"), TOOL_TEXT_LEFT_OUT)
+                part["content"] = _compressed_tool(part.get("content"))
     return serialized
 
 

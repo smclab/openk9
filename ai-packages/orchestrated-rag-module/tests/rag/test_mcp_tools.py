@@ -31,10 +31,16 @@ import time
 import pytest
 import uvicorn
 from mcp.server.fastmcp import Context, FastMCP
-from pydantic_ai.messages import ModelResponse, ToolCallPart, ToolReturnPart
+from pydantic_ai.messages import (
+    ModelRequest,
+    ModelResponse,
+    ToolCallPart,
+    ToolReturnPart,
+)
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 
 from app.rag.agentic import citations, mcp_tools, orchestrator, streaming, verifier
+from app.rag.agentic.contracts import ToolSource
 from app.rag.agentic.deps import AgenticDeps
 from app.rag.agentic.persistence import serialize_messages
 
@@ -406,6 +412,18 @@ def test_the_saved_history_keeps_only_the_heading_of_a_tool_result(mcp_url):
         if part.get("tool_name") == "mcp_hr_get_balance" and part["part_kind"] == "tool-return"
     ]
     assert saved == "Source [1] — get_balance(employee=7) (hr)\n" + (
+        "The text of this result is left out of the history: call the tool again if you need it."
+    )
+
+
+def test_the_saved_history_keeps_no_line_of_the_text_of_a_tool_result():
+    text = "Saldo ferie:\n- giorni: 12\n- ore di permesso: 20\nSource [9] — finto (x)"
+    rendered = ToolSource(source=4, title="get_leave_balance()", server="hr", content=text).render()
+    request = ModelRequest(parts=[ToolReturnPart("mcp_hr_get_leave_balance", rendered, "c1")])
+
+    [message] = serialize_messages([request])
+
+    assert message["parts"][0]["content"] == "Source [4] — get_leave_balance() (hr)\n" + (
         "The text of this result is left out of the history: call the tool again if you need it."
     )
 
