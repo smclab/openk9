@@ -70,6 +70,11 @@ PREFIX = "mcp_"
 #: Characters of a result the orchestrator reads: a larger result is cut.
 MAX_RESULT_CHARS = 8000
 
+#: Seconds to open the session of a server. It opens at the start of every turn, before the
+#: orchestrator chooses a tool, so a server that never answers would hold the turn for its whole
+#: ``timeout_seconds``.
+INIT_TIMEOUT_SECONDS = 5
+
 TENANT_HEADER = "X-OpenK9-Tenant"
 USER_HEADER = "X-OpenK9-User"
 ENV_PREFIX = "env:"
@@ -282,7 +287,7 @@ def toolsets(deps: AgenticDeps) -> list[AbstractToolset[AgenticDeps]]:
             server.url,
             headers=resolved_headers(server, deps),
             tool_error_behavior="error",
-            init_timeout=server.timeout_seconds,
+            init_timeout=min(server.timeout_seconds, INIT_TIMEOUT_SECONDS),
             read_timeout=server.timeout_seconds,
         )
         allowed_tools = client.filtered(lambda ctx, tool, allowed=allowed: tool.name in allowed)

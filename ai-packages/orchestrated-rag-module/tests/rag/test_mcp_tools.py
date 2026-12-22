@@ -292,6 +292,25 @@ def test_an_unreachable_server_keeps_its_tools_and_they_answer_data_not_availabl
     assert deps.mcp_calls == {"hr": 1}
 
 
+def test_a_server_that_never_answers_delays_the_turn_by_the_opening_time_only(monkeypatch):
+    monkeypatch.setattr(mcp_tools, "INIT_TIMEOUT_SECONDS", 0.5)
+    silent = socket.socket()
+    silent.bind(("127.0.0.1", 0))
+    silent.listen()  # the connection is taken by the backlog, the request never gets an answer
+    url = f"http://127.0.0.1:{silent.getsockname()[1]}/mcp"
+    deps = _deps(_hr(url, timeout_seconds=300))
+    model, seen = _scripted()
+
+    started = time.monotonic()
+    try:
+        _run(deps, model)
+    finally:
+        silent.close()
+
+    assert time.monotonic() - started < 5
+    assert "mcp_hr_get_balance" in seen["tools"]
+
+
 def test_a_tenant_sees_only_the_tools_of_its_own_servers(mcp_url):
     """Scenario: un tenant non vede i server MCP di un altro."""
     first = _deps(_hr(mcp_url, tools=["get_balance"]))

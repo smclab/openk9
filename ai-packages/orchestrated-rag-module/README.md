@@ -171,7 +171,7 @@ transport only):
 | `headers` | none | Headers of every request; a value `env:VAR` is read from the environment variable `VAR` of the module, so that the credentials stay out of the configuration. A variable that is not set drops its header, with a warning |
 | `tools` | required | The tools of the server the orchestrator sees: the others are not offered |
 | `max_calls_per_turn` | `3` | Calls to the tools of the server in a turn, between 1 and 10; each adds one request to the request limit of the orchestrator |
-| `timeout_seconds` | `10` | Time for the connection and for each call, up to 300: a server that runs its own agents, such as a text-to-SQL pipeline, needs more than the default |
+| `timeout_seconds` | `10` | Time for each call, up to 300: a server that runs its own agents, such as a text-to-SQL pipeline, needs more than the default. The connection, opened at the start of every turn, waits at most 5 seconds |
 
 - Every request carries the identity of the user: `X-OpenK9-Tenant` and
   `X-OpenK9-User` (empty for an anonymous user). The configuration cannot
