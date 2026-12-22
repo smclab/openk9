@@ -139,7 +139,12 @@ def resolved_headers(server: McpServer, deps: AgenticDeps) -> dict[str, str]:
     """The headers of the server, with ``env:VAR`` read from the environment, and the identity
     of the request. No value is logged."""
     headers = {}
+    identity = {TENANT_HEADER.lower(), USER_HEADER.lower()}
     for key, value in server.headers.items():
+        if key.lower() in identity:
+            # header names ignore case: in any spelling the configuration would send a second one
+            logger.warning(f"[mcp] {server.name}: header {key} dropped, the identity is the module's")
+            continue
         if value.startswith(ENV_PREFIX):
             variable = value[len(ENV_PREFIX) :]
             value = os.environ.get(variable)

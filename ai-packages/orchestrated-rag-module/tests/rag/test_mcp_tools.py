@@ -193,6 +193,7 @@ def test_the_credentials_come_from_the_environment_and_the_identity_cannot_be_ov
             "X-Api-Key": "env:MCP_TOKEN_MISSING",
             "Accept-Language": "it",
             "X-OpenK9-Tenant": "another",
+            "x-openk9-user": "someone",
         },
     )
 
