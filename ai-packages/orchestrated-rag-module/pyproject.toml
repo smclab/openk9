@@ -41,7 +41,8 @@ dependencies = [
     "opentelemetry-semantic-conventions==0.65b0",
     "protobuf==6.33.5",
     "pydantic-ai-slim[bedrock,google,mcp,openai]==2.6.0",
-    "fastmcp-slim[client]<4",
+    # imported by mcp_tools; fastmcp 4 (with mcp 2) breaks the MCP client of pydantic-ai 2.6
+    "fastmcp-slim[client]==3.4.16",
     "pydantic-settings==2.15.0",
     "pyjwt==2.14.0",
     "python-dotenv==1.2.2",

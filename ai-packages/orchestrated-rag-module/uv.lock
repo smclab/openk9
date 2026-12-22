@@ -2598,7 +2598,7 @@ requires-dist = [
     { name = "authlib", specifier = "==1.6.11" },
     { name = "cryptography", specifier = "==50.0.0" },
     { name = "fastapi", specifier = "==0.137.0" },
-    { name = "fastmcp-slim", extras = ["client"], specifier = "<4" },
+    { name = "fastmcp-slim", extras = ["client"], specifier = "==3.4.16" },
     { name = "filelock", specifier = "==3.20.1" },
     { name = "genai-prices", specifier = "==0.0.73" },
     { name = "google-cloud-modelarmor", specifier = "==0.7.2" },
